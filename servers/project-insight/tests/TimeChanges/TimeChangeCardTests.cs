@@ -44,9 +44,13 @@ public class TimeChangeCardTests
         Assert.DoesNotContain("requestAnimationFrame", Html);
         Assert.Contains("new ResizeObserver(() => reportSize()).observe(app);", Html);
         Assert.Contains("window.addEventListener(\"resize\"", Html);
-        // A hidden frame has no layout or width yet: report nothing, and never ask the host for zero width.
+        // A frame with no width or no layout yet: report nothing. At zero width the card wraps to a sliver thousands
+        // of pixels tall, and a host that keeps the first height it hears would keep that.
+        Assert.Contains("if (width <= 0) return;", Html);
         Assert.Contains("if (height <= 0) return;", Html);
-        Assert.Contains("width > 0 ? { width, height } : { height }", Html);
+        Assert.True(Html.IndexOf("if (width <= 0) return;") < Html.IndexOf("document.documentElement.style.height"));
+        Assert.Contains("notify(\"ui/notifications/size-changed\", { width, height });", Html);
+        Assert.DoesNotContain("{ height });", Html);
     }
 
     [Fact]

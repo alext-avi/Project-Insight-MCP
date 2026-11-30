@@ -67,30 +67,43 @@ internal static class TimeChangeTools
         Tool("get_time_changes", "Show a time-change draft or receipt by id, with its current status.", Get, ModelAndApp, readOnly: true)
     ];
 
-    public static McpServerResource CreateCard() => McpServerResource.Create(
-        () => new TextResourceContents
+    // A chat from before a deploy still holds the URI it was given then. The template serves those URIs (the bare
+    // pre-hash one and any earlier hash) the current card rather than an unknown-resource error. It isn't listed,
+    // so hosts that list resources still see, and cache, the card under its current URI.
+    private const string EarlierCardUris = "ui://project-insight/time-changes{version}.html";
+
+    public static IReadOnlyList<McpServerResource> CreateCard() =>
+    [
+        McpServerResource.Create(() => CardContents(CardUri), CardOptions(CardUri, "time-changes")),
+        McpServerResource.Create(
+            (RequestContext<ReadResourceRequestParams> context) => CardContents(context.Params!.Uri),
+            CardOptions(EarlierCardUris, "time-changes-earlier"))
+    ];
+
+    private static TextResourceContents CardContents(string uri) => new()
+    {
+        Uri = uri,
+        MimeType = McpApps.HtmlMimeType,
+        Text = TimeChangeCard.Html,
+        // MCP Apps reads UI metadata from the resource contents: no network access for the card.
+        Meta = new JsonObject
         {
-            Uri = CardUri,
-            MimeType = McpApps.HtmlMimeType,
-            Text = TimeChangeCard.Html,
-            // MCP Apps reads UI metadata from the resource contents: no network access for the card.
-            Meta = new JsonObject
+            ["ui"] = new JsonObject
             {
-                ["ui"] = new JsonObject
-                {
-                    ["csp"] = new JsonObject { ["connectDomains"] = new JsonArray(), ["resourceDomains"] = new JsonArray() },
-                    ["prefersBorder"] = true
-                }
+                ["csp"] = new JsonObject { ["connectDomains"] = new JsonArray(), ["resourceDomains"] = new JsonArray() },
+                ["prefersBorder"] = true
             }
-        },
-        new McpServerResourceCreateOptions
-        {
-            UriTemplate = CardUri,
-            Name = "time-changes",
-            Title = "Time changes review card",
-            Description = "Review card for Project Insight time-entry and PTO drafts.",
-            MimeType = McpApps.HtmlMimeType
-        });
+        }
+    };
+
+    private static McpServerResourceCreateOptions CardOptions(string uriTemplate, string name) => new()
+    {
+        UriTemplate = uriTemplate,
+        Name = name,
+        Title = "Time changes review card",
+        Description = "Review card for Project Insight time-entry and PTO drafts.",
+        MimeType = McpApps.HtmlMimeType
+    };
 
     private static McpServerTool Tool(string name, string description, Delegate handler, string[] visibility,
         bool readOnly = false, bool destructive = false)
