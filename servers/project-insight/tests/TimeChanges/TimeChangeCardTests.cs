@@ -33,6 +33,22 @@ public class TimeChangeCardTests
     }
 
     [Fact]
+    public void Card_reports_its_size_even_when_the_host_keeps_the_frame_hidden_at_first()
+    {
+        // Browsers don't run animation frames in a hidden or offscreen frame, and some hosts keep the frame hidden
+        // until they hear a size, so the card measured inside one never reported and stayed at the host's default.
+        Assert.DoesNotContain("requestAnimationFrame", Html);
+        Assert.Contains("new ResizeObserver(", Html);
+        Assert.Contains("watch.observe(document.documentElement);", Html);
+        Assert.Contains("window.addEventListener(\"resize\"", Html);
+        // The content's height, so the card can shrink; scrollHeight never goes below the frame's own height.
+        Assert.Contains("document.documentElement.getBoundingClientRect().height", Html);
+        Assert.DoesNotContain("scrollHeight", Html);
+        // A hidden frame has no width yet; asking the host for zero width would collapse it.
+        Assert.Contains("width > 0 ? { width, height } : { height }", Html);
+    }
+
+    [Fact]
     public void Card_has_light_and_dark_tokens()
     {
         Assert.Contains(":root {", Html);
