@@ -569,23 +569,24 @@
     return bar;
   }
 
-  // Tell the host how big the card is: straight away, and again whenever its layout changes. Not in an animation
-  // frame, since browsers don't run those in a frame that is hidden or offscreen, and some hosts keep the frame hidden
-  // until they hear a size. The height is the content's, so the card can shrink as well as grow.
+  // Tell the host how big the card is, once it shows something to review, and again whenever that changes. Claude
+  // fixes the frame at the first height it sees, so the card says nothing about its size while it is still waiting
+  // for the draft. It also sets the page's own height to the content's, since a host can read the size from the page
+  // instead of from the message. Not measured in an animation frame: browsers don't run those in a hidden or
+  // offscreen frame, and some hosts keep the frame hidden until they hear a size.
   let lastSize = "";
   function reportSize() {
+    if (!state.view && !state.error) return; // still waiting for the draft
+    const height = Math.ceil(app.getBoundingClientRect().height);
+    if (height <= 0) return; // hidden: no layout yet; the observer or a resize reports once it has one
     const width = Math.ceil(window.innerWidth);
-    const height = Math.ceil(document.documentElement.getBoundingClientRect().height);
+    document.documentElement.style.height = height + "px";
     if (width + "x" + height === lastSize) return;
     lastSize = width + "x" + height;
-    // A frame with no width yet (hidden) would ask the host for zero width; send only the height then.
+    // A frame with no width yet would ask the host for zero width; send only the height then.
     notify("ui/notifications/size-changed", width > 0 ? { width, height } : { height });
   }
-  if (typeof ResizeObserver === "function") {
-    const watch = new ResizeObserver(() => reportSize());
-    watch.observe(document.documentElement);
-    watch.observe(document.body);
-  }
+  if (typeof ResizeObserver === "function") new ResizeObserver(() => reportSize()).observe(app);
   // A frame shown after being display:none gets a viewport but may not wake the observer.
   window.addEventListener("resize", () => reportSize());
 

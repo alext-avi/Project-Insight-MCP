@@ -33,18 +33,19 @@ public class TimeChangeCardTests
     }
 
     [Fact]
-    public void Card_reports_its_size_even_when_the_host_keeps_the_frame_hidden_at_first()
+    public void Card_reports_its_size_only_once_it_shows_the_draft_and_pins_the_page_to_that_height()
     {
-        // Browsers don't run animation frames in a hidden or offscreen frame, and some hosts keep the frame hidden
-        // until they hear a size, so the card measured inside one never reported and stayed at the host's default.
+        // Claude fixes the frame at the first height it sees, so the "Waiting for the draft" state must not report.
+        Assert.Contains("if (!state.view && !state.error) return; // still waiting for the draft", Html);
+        // A host can read the size from the page rather than the message, so the page's own height is the content's.
+        Assert.Contains("const height = Math.ceil(app.getBoundingClientRect().height);", Html);
+        Assert.Contains("document.documentElement.style.height = height + \"px\";", Html);
+        // Browsers don't run animation frames in a hidden or offscreen frame, so the size isn't measured in one.
         Assert.DoesNotContain("requestAnimationFrame", Html);
-        Assert.Contains("new ResizeObserver(", Html);
-        Assert.Contains("watch.observe(document.documentElement);", Html);
+        Assert.Contains("new ResizeObserver(() => reportSize()).observe(app);", Html);
         Assert.Contains("window.addEventListener(\"resize\"", Html);
-        // The content's height, so the card can shrink; scrollHeight never goes below the frame's own height.
-        Assert.Contains("document.documentElement.getBoundingClientRect().height", Html);
-        Assert.DoesNotContain("scrollHeight", Html);
-        // A hidden frame has no width yet; asking the host for zero width would collapse it.
+        // A hidden frame has no layout or width yet: report nothing, and never ask the host for zero width.
+        Assert.Contains("if (height <= 0) return;", Html);
         Assert.Contains("width > 0 ? { width, height } : { height }", Html);
     }
 
