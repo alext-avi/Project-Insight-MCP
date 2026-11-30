@@ -18,7 +18,9 @@ namespace ProjectInsightMCP.Server;
 /// </summary>
 internal static class TimeChangeTools
 {
-    public const string CardUri = "ui://project-insight/time-changes.html";
+    // Hosts keep a card under the URI they fetched it from (Claude kept showing the pre-2.2.0 card), so the URI
+    // carries a hash of the card's content and changes whenever the card does.
+    public static readonly string CardUri = "ui://project-insight/time-changes-" + TimeChangeCard.Version + ".html";
 
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
