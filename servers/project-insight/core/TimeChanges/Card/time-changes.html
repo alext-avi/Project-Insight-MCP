@@ -569,15 +569,25 @@
     return bar;
   }
 
+  // Tell the host how big the card is: straight away, and again whenever its layout changes. Not in an animation
+  // frame, since browsers don't run those in a frame that is hidden or offscreen, and some hosts keep the frame hidden
+  // until they hear a size. The height is the content's, so the card can shrink as well as grow.
+  let lastSize = "";
   function reportSize() {
-    requestAnimationFrame(() => {
-      const root = document.documentElement;
-      notify("ui/notifications/size-changed", {
-        width: Math.ceil(root.getBoundingClientRect().width),
-        height: Math.ceil(root.scrollHeight)
-      });
-    });
+    const width = Math.ceil(window.innerWidth);
+    const height = Math.ceil(document.documentElement.getBoundingClientRect().height);
+    if (width + "x" + height === lastSize) return;
+    lastSize = width + "x" + height;
+    // A frame with no width yet (hidden) would ask the host for zero width; send only the height then.
+    notify("ui/notifications/size-changed", width > 0 ? { width, height } : { height });
   }
+  if (typeof ResizeObserver === "function") {
+    const watch = new ResizeObserver(() => reportSize());
+    watch.observe(document.documentElement);
+    watch.observe(document.body);
+  }
+  // A frame shown after being display:none gets a viewport but may not wake the observer.
+  window.addEventListener("resize", () => reportSize());
 
   // ---- start: render immediately, then handshake (render even if the handshake fails) ----
 
