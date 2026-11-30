@@ -3,6 +3,7 @@ using ModelContextProtocol;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using Microsoft.Extensions.DependencyInjection;
+using ProjectInsightMCP.Server;
 using ProjectInsightMCP.Tests.TimeChanges;
 using ProjectInsightMCP.TimeChanges;
 using Xunit;
@@ -24,7 +25,7 @@ public class McpEndpointTests
             .Except(SignInTools)
             .Order();
         Assert.Equal(expected, (await mcp.ListToolsAsync()).Select(t => t.Name).Order());
-        Assert.Contains(await mcp.ListResourcesAsync(), r => r.Uri == "ui://project-insight/time-changes.html");
+        Assert.Contains(await mcp.ListResourcesAsync(), r => r.Uri == TimeChangeTools.CardUri);
     }
 
     [Theory]

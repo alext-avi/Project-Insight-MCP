@@ -710,7 +710,7 @@
     },
     "_meta": {
       "ui": {
-        "resourceUri": "ui://project-insight/time-changes.html",
+        "resourceUri": "ui://project-insight/time-changes-{version}.html",
         "visibility": [
           "model"
         ]
@@ -1330,7 +1330,7 @@
     },
     "_meta": {
       "ui": {
-        "resourceUri": "ui://project-insight/time-changes.html",
+        "resourceUri": "ui://project-insight/time-changes-{version}.html",
         "visibility": [
           "model"
         ]
@@ -1955,7 +1955,7 @@
     },
     "_meta": {
       "ui": {
-        "resourceUri": "ui://project-insight/time-changes.html",
+        "resourceUri": "ui://project-insight/time-changes-{version}.html",
         "visibility": [
           "app"
         ]
@@ -2575,7 +2575,7 @@
     },
     "_meta": {
       "ui": {
-        "resourceUri": "ui://project-insight/time-changes.html",
+        "resourceUri": "ui://project-insight/time-changes-{version}.html",
         "visibility": [
           "model",
           "app"
@@ -3196,7 +3196,7 @@
     },
     "_meta": {
       "ui": {
-        "resourceUri": "ui://project-insight/time-changes.html",
+        "resourceUri": "ui://project-insight/time-changes-{version}.html",
         "visibility": [
           "model",
           "app"
@@ -3817,7 +3817,7 @@
     },
     "_meta": {
       "ui": {
-        "resourceUri": "ui://project-insight/time-changes.html",
+        "resourceUri": "ui://project-insight/time-changes-{version}.html",
         "visibility": [
           "model",
           "app"
