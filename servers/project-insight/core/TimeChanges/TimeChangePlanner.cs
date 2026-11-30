@@ -519,8 +519,9 @@ public sealed class TimeChangePlanner(ITimeEntryGateway pi, IDraftStore store, T
                 var here = rows.Where(r => r.UserId == w.User.Id && (r.Before?.Date == date || r.After?.Date == date)).ToList();
                 var before = existing.Sum(e => e.Hours);
                 // Where a PTO's linked entry no longer matches its record, keep what the day counted, so the draft's
-                // net hours and the card's row delta agree with the day totals. An entry PI's search didn't list was
-                // counted as nothing (0).
+                // net hours agree with the day totals. An entry PI's search didn't list was counted as nothing (0). The
+                // card's row delta uses this too, except that it treats 0 as unlisted and shows the PTO record's hours,
+                // which is what the row removes in PI.
                 foreach (var r in here.Where(r => r.Kind == RowKind.Pto && r.Before?.Date == date))
                 {
                     var counted = existing.FirstOrDefault(e => TimeChangeResolver.SameId(e.Id, r.LinkedTimeEntryId))?.Hours ?? 0m;
