@@ -110,8 +110,7 @@
   "use strict";
 
   const app = document.getElementById("app");
-  const state = { view: null, token: null, busy: false, error: null, toggled: new Set(), refreshed: false };
-  let hostCapabilities = null; // from ui/initialize; null if the host never answered
+  const state = { view: null, token: null, busy: false, error: null, toggled: new Set(), refreshed: false, reloading: false };
   const pending = new Map();
   let nextId = 1;
 
@@ -197,13 +196,15 @@
     takeToken(result);
     if (!view) {
       state.error = textOf(result) || null;
-      render();
       // A host can re-show a card (a reloaded chat) without structuredContent. The text names the draft, so read it.
+      // Until it has, the card reports no size, so a host that keeps the first height doesn't keep the text's.
       const id = draftIdIn(state.error || "");
       if (!state.refreshed && id) {
         state.refreshed = true;
-        refresh(id);
+        state.reloading = true;
+        refresh(id, true).finally(() => { state.reloading = false; render(); });
       }
+      render();
       return;
     }
     state.view = view;
@@ -222,13 +223,14 @@
     return (text.match(/\bd_[a-z0-9]{10}\b/g) || []).find((id) => !reverses || id !== reverses[1]) || null;
   }
 
-  async function refresh(id) {
+  // Re-reads the draft. Only a card re-shown from text drops its message; after a failed action the error stays.
+  async function refresh(id, reshown) {
     try {
       const result = await request("tools/call", { name: "get_time_changes", arguments: { id } });
       const view = readView(result);
       if (view && view.kind === "draft") {
         state.view = view;
-        state.error = null;
+        if (reshown) state.error = null;
         render();
       }
     } catch (_) { /* keep showing what we have */ }
@@ -264,14 +266,12 @@
   // The model doesn't see what the card's buttons do, so tell it. The context update is for its next turn. After
   // Confirm it also gets a chat message, so it hears straight away that the changes were written (or why not) and
   // doesn't commit or report "nothing changed" itself. Committing again would be harmless: the server hands back the
-  // committed draft. Neither is sent to a host that says it doesn't take them; failures are ignored.
+  // committed draft. The 2026-01-26 spec has no capability flag for either, so both are tried; a host that doesn't
+  // take them answers with an error, which is ignored.
   function tellModel(tool, text) {
     if (!text) return;
-    const caps = hostCapabilities;
-    const content = [{ type: "text", text: "Project Insight card: " + text }];
-    if (!caps || caps.updateModelContext)
-      request("ui/update-model-context", { content }).catch(() => {});
-    if (tool === "confirm_time_changes" && (!caps || caps.message))
+    request("ui/update-model-context", { content: [{ type: "text", text: "Project Insight card: " + text }] }).catch(() => {});
+    if (tool === "confirm_time_changes")
       request("ui/message", { role: "user", content: [{ type: "text", text: "I pressed Confirm on the card. " + text }] }).catch(() => {});
   }
 
@@ -607,7 +607,7 @@
   // changes once the frame is drawn.
   let lastSize = "";
   function reportSize() {
-    if (!state.view && !state.error) return; // still waiting for the draft
+    if ((!state.view && !state.error) || state.reloading) return; // still waiting for the draft
     const width = Math.ceil(window.innerWidth);
     const height = width > 0 ? Math.ceil(app.getBoundingClientRect().height) : 0;
     if (width <= 0 || height <= 0) {
@@ -656,7 +656,6 @@
         appCapabilities: {}
       });
       applyHostContext(result && result.hostContext);
-      hostCapabilities = (result && result.hostCapabilities) || null;
     } catch (_) { /* hosts that don't answer still get a rendered card */ }
     notify("ui/notifications/initialized", {});
   }

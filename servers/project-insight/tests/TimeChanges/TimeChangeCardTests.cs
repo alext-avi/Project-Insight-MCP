@@ -36,7 +36,7 @@ public class TimeChangeCardTests
     public void Card_reports_its_size_only_once_it_shows_the_draft_and_pins_the_page_to_that_height()
     {
         // Claude fixes the frame at the first height it sees, so the "Waiting for the draft" state must not report.
-        Assert.Contains("if (!state.view && !state.error) return; // still waiting for the draft", Html);
+        Assert.Contains("if ((!state.view && !state.error) || state.reloading) return; // still waiting for the draft", Html);
         // A host can read the size from the page rather than the message, so the page's own height is the content's.
         Assert.Contains("const height = width > 0 ? Math.ceil(app.getBoundingClientRect().height) : 0;", Html);
         Assert.Contains("document.documentElement.style.height = height + \"px\";", Html);
@@ -69,11 +69,11 @@ public class TimeChangeCardTests
     {
         // #53: after Confirm on the card the model didn't know the changes were written.
         Assert.Contains("tellModel(name, textOf(result));", Html);
-        Assert.Contains("request(\"ui/update-model-context\", { content })", Html);
-        Assert.Contains("if (tool === \"confirm_time_changes\" && (!caps || caps.message))", Html);
+        Assert.Contains("request(\"ui/update-model-context\", { content: [{ type: \"text\", text: \"Project Insight card: \" + text }] })", Html);
+        Assert.Contains("if (tool === \"confirm_time_changes\")", Html);
         Assert.Contains("request(\"ui/message\", { role: \"user\", content: [{ type: \"text\", text: \"I pressed Confirm on the card. \" + text }] })", Html);
-        Assert.Contains("if (!caps || caps.updateModelContext)", Html);
-        Assert.Contains("hostCapabilities = (result && result.hostCapabilities) || null;", Html);
+        // The 2026-01-26 spec defines no capability flag for either, so a host that takes them may not advertise it.
+        Assert.DoesNotContain("hostCapabilities", Html);
     }
 
     [Fact]
@@ -81,7 +81,15 @@ public class TimeChangeCardTests
     {
         // #53: hosts can re-show a card (a reloaded chat) with only the text, which names the draft.
         Assert.Contains("const id = draftIdIn(state.error || \"\");", Html);
-        Assert.Contains("refresh(id);", Html);
+        Assert.Contains("refresh(id, true).finally(() => { state.reloading = false; render(); });", Html);
+        // A host that keeps the first height mustn't keep the text's while the draft loads.
+        var reloading = Html.IndexOf("state.reloading = true;", StringComparison.Ordinal);
+        Assert.True(reloading > 0);
+        // ...and it is marked before the text is first drawn, since drawing reports the size.
+        Assert.True(reloading < Html.IndexOf("render();", Html.IndexOf("state.error = textOf(result) || null;", StringComparison.Ordinal), StringComparison.Ordinal));
+        // Only that re-read drops the message: after a failed button the error stays on the card.
+        Assert.Contains("if (reshown) state.error = null;", Html);
+        Assert.Contains("if (failed && id) refresh(id);", Html);
         // An undo draft's text names the receipt it reverses first; that is not the card's draft.
         Assert.Contains("const reverses = /reverses (d_[a-z0-9]{10})\\b/.exec(text);", Html);
     }
