@@ -38,19 +38,52 @@ public class TimeChangeCardTests
         // Claude fixes the frame at the first height it sees, so the "Waiting for the draft" state must not report.
         Assert.Contains("if (!state.view && !state.error) return; // still waiting for the draft", Html);
         // A host can read the size from the page rather than the message, so the page's own height is the content's.
-        Assert.Contains("const height = Math.ceil(app.getBoundingClientRect().height);", Html);
+        Assert.Contains("const height = width > 0 ? Math.ceil(app.getBoundingClientRect().height) : 0;", Html);
         Assert.Contains("document.documentElement.style.height = height + \"px\";", Html);
         // Browsers don't run animation frames in a hidden or offscreen frame, so the size isn't measured in one.
         Assert.DoesNotContain("requestAnimationFrame", Html);
         Assert.Contains("new ResizeObserver(() => reportSize()).observe(app);", Html);
         Assert.Contains("window.addEventListener(\"resize\"", Html);
-        // A frame with no width or no layout yet: report nothing. At zero width the card wraps to a sliver thousands
-        // of pixels tall, and a host that keeps the first height it hears would keep that.
-        Assert.Contains("if (width <= 0) return;", Html);
-        Assert.Contains("if (height <= 0) return;", Html);
-        Assert.True(Html.IndexOf("if (width <= 0) return;") < Html.IndexOf("document.documentElement.style.height"));
         Assert.Contains("notify(\"ui/notifications/size-changed\", { width, height });", Html);
-        Assert.DoesNotContain("{ height });", Html);
+    }
+
+    [Fact]
+    public void Card_holding_a_draft_always_reports_a_height_even_when_it_cannot_measure_one()
+    {
+        // #54: a frame kept display:none (or with no width) until the host hears a size measures 0. Saying nothing
+        // then leaves the card hidden for good, and at zero width the measured height is a meaningless sliver.
+        // So the card sends an estimate, and the real height once the frame is laid out.
+        var unmeasurable = Html.IndexOf("if (width <= 0 || height <= 0) {", StringComparison.Ordinal);
+        Assert.True(unmeasurable > 0);
+        var estimate = Html.IndexOf("notify(\"ui/notifications/size-changed\", { height: estimate });", StringComparison.Ordinal);
+        Assert.True(estimate > unmeasurable);
+        // The estimate never pins the page's height: that is set from a real measurement only.
+        Assert.True(estimate < Html.IndexOf("document.documentElement.style.height", StringComparison.Ordinal));
+        Assert.Contains("function estimateHeight()", Html);
+        Assert.DoesNotContain("if (height <= 0) return;", Html);
+        Assert.DoesNotContain("if (width <= 0) return;", Html);
+    }
+
+    [Fact]
+    public void Card_tells_the_model_what_its_buttons_did()
+    {
+        // #53: after Confirm on the card the model didn't know the changes were written.
+        Assert.Contains("tellModel(name, textOf(result));", Html);
+        Assert.Contains("request(\"ui/update-model-context\", { content })", Html);
+        Assert.Contains("if (tool === \"confirm_time_changes\" && (!caps || caps.message))", Html);
+        Assert.Contains("request(\"ui/message\", { role: \"user\", content: [{ type: \"text\", text: \"I pressed Confirm on the card. \" + text }] })", Html);
+        Assert.Contains("if (!caps || caps.updateModelContext)", Html);
+        Assert.Contains("hostCapabilities = (result && result.hostCapabilities) || null;", Html);
+    }
+
+    [Fact]
+    public void Card_reshown_without_structured_content_reads_its_draft_from_the_text()
+    {
+        // #53: hosts can re-show a card (a reloaded chat) with only the text, which names the draft.
+        Assert.Contains("const id = draftIdIn(state.error || \"\");", Html);
+        Assert.Contains("refresh(id);", Html);
+        // An undo draft's text names the receipt it reverses first; that is not the card's draft.
+        Assert.Contains("const reverses = /reverses (d_[a-z0-9]{10})\\b/.exec(text);", Html);
     }
 
     [Fact]
