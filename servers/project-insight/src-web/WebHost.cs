@@ -99,11 +99,11 @@ public static class WebHost
             .WithRequestFilters(f => f.AddCallToolFilter(next => async (context, ct) =>
             {
                 var result = await next(context, ct);
-                if (context.Services!.GetService<IHttpContextAccessor>()?.HttpContext?.Items[typeof(McpRequestLog.ToolOutcome)]
-                    is McpRequestLog.ToolOutcome outcome)
+                if (context.Services!.GetService<IHttpContextAccessor>()?.HttpContext?.Items[typeof(McpRequestLog.Record)]
+                    is McpRequestLog.Record record)
                 {
-                    outcome.Error = result.IsError == true;
-                    outcome.Finished = true;
+                    record.ToolError = result.IsError == true;
+                    record.ToolFinished = true;
                 }
                 var token = context.Services!.GetRequiredService<ApiTokenAccessor>().ApiToken;
                 return string.IsNullOrEmpty(token) ? result : ToolResultScrubber.Scrub(result, token);
@@ -146,12 +146,14 @@ public static class WebHost
         app.UseForwardedHeaders();
         if (!app.Environment.IsDevelopment())
             app.UseHsts();
-        // Ahead of the origin guard, rate limits and authentication, so the requests they turn away are logged too.
+        // Ahead of the origin guard, rate limits and authentication, so the requests they turn away are logged too (by
+        // HTTP method: their bodies are never read).
         app.UseMiddleware<McpRequestLog>();
         app.UseMiddleware<OriginGuard>();
         app.UseRateLimiter();
         app.UseAuthentication();
         app.UseAuthorization();
+        app.Use(McpRequestLog.DescribeAdmitted); // reads an admitted request's body for its log line
         app.MapOAuthMetadata();
         app.MapClientRegistration();
         app.MapAuthorize();

@@ -99,7 +99,7 @@ public class McpRequestLogTests
     }
 
     [Fact]
-    public async Task Refusals_say_why_and_a_remembered_rejection_says_so()
+    public async Task Refusals_say_why_and_a_remembered_rejection_says_so_without_reading_the_body()
     {
         var (factory, logs) = Host();
         using var _ = factory;
@@ -111,12 +111,57 @@ public class McpRequestLogTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(Post(list, PiStub.RejectedToken))).StatusCode);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.SendAsync(Post(list, PiStub.BrokenToken))).StatusCode);
 
-        var lines = await LinesAsync(logs, 4, "tools/list");
+        var lines = await LinesAsync(logs, 4, "POST");
         var rejected = TokenHash.Of(PiStub.RejectedToken)[..8];
-        Assert.Contains(lines, l => l.Contains("MCP tools/list -> 401") && l.Contains("; auth missing; token none; "));
-        Assert.Contains(lines, l => l.Contains("MCP tools/list -> 401") && l.Contains($"; auth rejected; token {rejected}; "));
-        Assert.Contains(lines, l => l.Contains("MCP tools/list -> 401") && l.Contains($"; auth rejected, remembered; token {rejected}; "));
-        Assert.Contains(lines, l => l.Contains("MCP tools/list -> 503") && l.Contains("; auth unavailable; "));
+        Assert.Contains(lines, l => l.Contains("MCP POST -> 401") && l.Contains("; auth missing; token none; "));
+        Assert.Contains(lines, l => l.Contains("MCP POST -> 401") && l.Contains($"; auth rejected; token {rejected}; "));
+        Assert.Contains(lines, l => l.Contains("MCP POST -> 401") && l.Contains($"; auth rejected, remembered; token {rejected}; "));
+        Assert.Contains(lines, l => l.Contains("MCP POST -> 503") && l.Contains("; auth unavailable; "));
+    }
+
+    [Fact]
+    public async Task A_refused_request_is_answered_without_waiting_for_its_body()
+    {
+        var (factory, logs) = Host();
+        using var _ = factory;
+        var stalled = new TaskCompletionSource();
+        var request = new HttpRequestMessage(HttpMethod.Post, "/mcp") { Content = new StreamContent(new StallingStream(stalled.Task)) };
+        request.Content.Headers.ContentType = new("application/json");
+        request.Content.Headers.ContentLength = 1000;
+
+        var response = await factory.Client().SendAsync(request).WaitAsync(TimeSpan.FromSeconds(10));
+        stalled.TrySetResult();
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Contains(await LinesAsync(logs, 1, "POST"), l => l.Contains("MCP POST -> 401") && l.Contains("; auth missing"));
+    }
+
+    /// <summary>A body that sends its first bytes, then nothing until released.</summary>
+    private sealed class StallingStream(Task release) : Stream
+    {
+        private bool _sent;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            if (!_sent)
+            {
+                _sent = true;
+                buffer.Span[0] = (byte)'{';
+                return 1;
+            }
+            await release.WaitAsync(ct);
+            return 0;
+        }
     }
 
     [Fact]

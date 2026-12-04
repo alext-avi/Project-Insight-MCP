@@ -138,7 +138,8 @@ column names haven't been checked against real rows.
 The server writes one line per request to `/mcp`: the JSON-RPC methods (with the tool name or resource URI), how it
 ended (status, `(tool error)`, `client went away first`), why authentication refused it (`missing`, `malformed`,
 `rejected`, `unavailable`, `limited`; `remembered` means no new call to PI), the first 8 hex digits of the token's
-SHA-256, and the User-Agent. Never arguments, results or the token. In the workspace:
+SHA-256, and the User-Agent. Never arguments, results or the token. A request turned away before sign-in succeeds
+(origin, rate limit, authentication) is logged by its HTTP method only: its body is never read. In the workspace:
 
 ```kusto
 AppTraces

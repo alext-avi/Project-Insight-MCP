@@ -10,15 +10,32 @@ namespace ProjectInsightMCP.Web.Hosting;
 /// JSON-RPC methods, with the tool name or resource URI), how the request ended (status, a tool's error result), why
 /// authentication refused it, which token it carried (a short fingerprint) and which client sent it (User-Agent, and
 /// the client name an initialize gives). Never arguments, results or the token itself.
+/// <para>It runs ahead of the origin guard, rate limits and authentication so the requests they turn away are logged
+/// too, but it reads no body there: a slow body must not hold a request back from those checks. The body is described
+/// by <see cref="DescribeAdmitted"/>, which runs after them, so a refused request is logged by its HTTP method.</para>
 /// </summary>
 public sealed class McpRequestLog(RequestDelegate next, ILogger<McpRequestLog> logger)
 {
-    /// <summary>What the tool-call filter reports back for the log line; kept in HttpContext.Items under its type.</summary>
-    public sealed class ToolOutcome
+    /// <summary>The request's log line in the making; kept in HttpContext.Items under its type.</summary>
+    public sealed class Record
     {
-        public volatile bool Finished;
-        public volatile bool Error;
+        /// <summary>What was asked: the HTTP method until <see cref="DescribeAdmitted"/> reads the body.</summary>
+        public volatile string Call = "";
+        /// <summary>Set by the tool-call filter once the tool has returned.</summary>
+        public volatile bool ToolFinished;
+        public volatile bool ToolError;
     }
+
+    /// <summary>
+    /// Middleware that runs after the origin guard, rate limits and authentication have admitted the request, and
+    /// replaces the call's description with the one in its JSON-RPC body.
+    /// </summary>
+    public static RequestDelegate DescribeAdmitted(RequestDelegate next) => async context =>
+    {
+        if (context.Items[typeof(Record)] is Record record)
+            record.Call = await DescribeAsync(context.Request);
+        await next(context);
+    };
 
     private const int MaxBody = 64 * 1024;
     private const int MaxText = 120;
@@ -32,17 +49,17 @@ public sealed class McpRequestLog(RequestDelegate next, ILogger<McpRequestLog> l
         }
 
         var started = Stopwatch.GetTimestamp();
-        var call = await DescribeAsync(context.Request);
-        var tool = new ToolOutcome();
-        context.Items[typeof(ToolOutcome)] = tool;
+        var record = new Record { Call = Clean(context.Request.Method) ?? "?" };
+        context.Items[typeof(Record)] = record;
         string? threw = null;
         // A client may hang up as soon as it has its answer, before the endpoint has quite finished; that is normal.
         // It counts as going away only before a tool call's tool finished, or before any other answer started.
-        var isToolCall = call.StartsWith("tools/call", StringComparison.Ordinal);
         var wentAway = false;
         try
         {
-            using (context.RequestAborted.Register(() => wentAway = isToolCall ? !tool.Finished : !context.Response.HasStarted))
+            using (context.RequestAborted.Register(() => wentAway = record.Call.StartsWith("tools/call", StringComparison.Ordinal)
+                       ? !record.ToolFinished
+                       : !context.Response.HasStarted))
                 await next(context);
         }
         catch (Exception ex)
@@ -54,7 +71,7 @@ public sealed class McpRequestLog(RequestDelegate next, ILogger<McpRequestLog> l
         {
             var ended = threw is not null ? "threw " + threw
                 : context.Response.StatusCode.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            if (tool.Error)
+            if (record.ToolError)
                 ended += " (tool error)";
             if (wentAway)
                 ended += ", client went away first";
@@ -62,7 +79,7 @@ public sealed class McpRequestLog(RequestDelegate next, ILogger<McpRequestLog> l
             if (context.Items[PiBearerHandler.Remembered] is true)
                 auth += ", remembered";
             logger.LogInformation("MCP {Call} -> {Ended} in {Ms} ms; auth {Auth}; token {Token}; client {Client}",
-                call, ended, (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds, auth,
+                record.Call, ended, (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds, auth,
                 Fingerprint(context.Request), Clean(context.Request.Headers.UserAgent.ToString()) ?? "none");
         }
     }
