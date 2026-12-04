@@ -138,6 +138,22 @@ public sealed class TimeChangeToolsTests : IAsyncLifetime
         Assert.Empty(contents.Meta!["ui"]!["csp"]!["connectDomains"]!.AsArray());
     }
 
+    [Theory]
+    [InlineData("ui://project-insight/time-changes.html")]
+    [InlineData("ui://project-insight/time-changes-0123456789ab.html")]
+    public async Task An_earlier_cards_uri_still_reads_the_current_card(string earlier)
+    {
+        // A chat from before a deploy holds the URI it was given then; it gets today's card rather than an error.
+        var read = await _client.ReadResourceAsync(earlier);
+        var contents = Assert.IsType<TextResourceContents>(Assert.Single(read.Contents));
+        Assert.Equal(earlier, contents.Uri);
+        Assert.Equal("text/html;profile=mcp-app", contents.MimeType);
+        Assert.Equal(TimeChangeCard.Html, contents.Text);
+        Assert.Empty(contents.Meta!["ui"]!["csp"]!["connectDomains"]!.AsArray());
+        // Only the current URI is listed, so a host that lists resources fetches the card under its new URI.
+        Assert.DoesNotContain(await _client.ListResourcesAsync(), r => r.ProtocolResource.Uri == earlier);
+    }
+
     [Fact]
     public async Task Structured_content_matches_the_output_schema_for_every_outcome()
     {
