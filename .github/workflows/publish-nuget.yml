@@ -20,6 +20,7 @@ jobs:
         permissions:
             packages: write
             contents: read
+            id-token: write # nuget.org Trusted Publishing: the OIDC token NuGet/login exchanges for a short-lived key
 
         steps:
             - name: Checkout code
@@ -81,26 +82,29 @@ jobs:
                     --api-key ${{ secrets.GITHUB_TOKEN }} \
                     --skip-duplicate
 
+            # nuget.org Trusted Publishing: a policy on nuget.org trusts this repo and workflow file, so there is no
+            # long-lived key to expire. NUGET_USER is the nuget.org account that owns the policy (a repo variable).
+            - name: Log in to nuget.org
+              if: steps.check.outputs.skip != 'true'
+              id: nuget-login
+              uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+              with:
+                  user: ${{ vars.NUGET_USER }}
+
             - name: Publish to nuget.org
-              if: ${{ steps.check.outputs.skip != 'true' && env.HAS_NUGET_KEY == 'true' }}
-              env:
-                  HAS_NUGET_KEY: ${{ secrets.NUGET_API_KEY != '' }}
+              if: steps.check.outputs.skip != 'true'
               run: |
                   dotnet nuget push ./nupkg/*.nupkg \
                     --source https://api.nuget.org/v3/index.json \
-                    --api-key ${{ secrets.NUGET_API_KEY }} \
+                    --api-key ${{ steps.nuget-login.outputs.NUGET_API_KEY }} \
                     --skip-duplicate
 
             - name: Summary
-              env:
-                  HAS_NUGET_KEY: ${{ secrets.NUGET_API_KEY != '' }}
               run: |
                   if [ "${{ steps.check.outputs.skip }}" = "true" ]; then
                     echo "### Skipped — v${{ steps.version.outputs.version }} already published" >> $GITHUB_STEP_SUMMARY
                   else
                     echo "### Published ProjectInsight.MCP v${{ steps.version.outputs.version }}" >> $GITHUB_STEP_SUMMARY
                     echo "- GitHub Packages" >> $GITHUB_STEP_SUMMARY
-                    if [ "$HAS_NUGET_KEY" = "true" ]; then
-                      echo "- [nuget.org](https://www.nuget.org/packages/ProjectInsight.MCP/${{ steps.version.outputs.version }})" >> $GITHUB_STEP_SUMMARY
-                    fi
+                    echo "- [nuget.org](https://www.nuget.org/packages/ProjectInsight.MCP/${{ steps.version.outputs.version }})" >> $GITHUB_STEP_SUMMARY
                   fi
