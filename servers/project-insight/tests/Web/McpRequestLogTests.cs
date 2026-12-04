@@ -1,0 +1,143 @@
+using System.Net;
+using System.Text;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using ModelContextProtocol.Client;
+using ProjectInsightMCP.Server;
+using ProjectInsightMCP.Web;
+using Xunit;
+
+namespace ProjectInsightMCP.Tests.Web;
+
+public class McpRequestLogTests
+{
+    private const string Category = "ProjectInsightMCP.Web.Hosting.McpRequestLog";
+
+    private static (WebFactory, CapturingLoggerProvider) Host()
+    {
+        var logs = new CapturingLoggerProvider();
+        return (new WebFactory { ExtraServices = s => s.AddSingleton<ILoggerProvider>(logs) }, logs);
+    }
+
+    // The line is written once the response is sent, so a test can get its answer a moment before the line exists.
+    private static async Task<List<string>> LinesAsync(CapturingLoggerProvider logs, int expected, params string[] mentioning)
+    {
+        for (var i = 0; ; i++)
+        {
+            var lines = logs.Lines.Where(l => l.StartsWith(Category + " Information: MCP ")).ToList();
+            var relevant = mentioning.Length == 0 ? lines : lines.Where(l => mentioning.Any(m => l.Contains("MCP " + m))).ToList();
+            if (relevant.Count >= expected || i == 100)
+                return lines;
+            await Task.Delay(20);
+        }
+    }
+
+    private static HttpRequestMessage Post(string body, string? token, string? userAgent = null)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/mcp") { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        request.Headers.Accept.ParseAdd("application/json");
+        request.Headers.Accept.ParseAdd("text/event-stream");
+        if (token is not null)
+            request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
+        if (userAgent is not null)
+            request.Headers.TryAddWithoutValidation("User-Agent", userAgent);
+        return request;
+    }
+
+    [Fact]
+    public async Task Each_mcp_request_logs_what_was_called_how_it_ended_and_who_sent_it_without_arguments_or_token()
+    {
+        var (factory, logs) = Host();
+        using var _ = factory;
+        await using (var mcp = await factory.ConnectAsync(PiStub.TokenA))
+        {
+            await mcp.CallToolAsync("get_project", new Dictionary<string, object?> { ["projectId"] = "proj-arg-5521" });
+            await mcp.ReadResourceAsync(TimeChangeTools.CardUri);
+        }
+
+        var lines = await LinesAsync(logs, 2, "tools/call", "resources/read");
+        var fingerprint = TokenHash.Of(PiStub.TokenA)[..8];
+        Assert.True(lines.Any(l => l.Contains("MCP tools/call get_project -> 200 in ") && l.Contains($"; auth ok") && l.Contains($"; token {fingerprint}; client ")),
+            string.Join("\n", lines));
+        Assert.Contains(lines, l => l.Contains("MCP resources/read " + TimeChangeTools.CardUri + " -> 200"));
+        Assert.DoesNotContain(logs.Lines, l => l.Contains("proj-arg-5521") || l.Contains(PiStub.TokenA));
+    }
+
+    [Fact]
+    public async Task A_tool_that_returns_an_error_result_is_marked()
+    {
+        var (factory, logs) = Host();
+        using var _ = factory;
+        await using (var mcp = await factory.ConnectAsync(PiStub.TokenA))
+        {
+            var result = await mcp.CallToolAsync("get_project", new Dictionary<string, object?> { ["projectId"] = "boom" });
+            Assert.True(result.IsError);
+        }
+
+        var lines = await LinesAsync(logs, 1, "tools/call");
+        Assert.True(lines.Any(l => l.Contains("MCP tools/call get_project -> 200 (tool error)")), string.Join("\n", lines));
+    }
+
+    [Fact]
+    public async Task A_client_that_hangs_up_before_its_tool_finishes_is_marked_and_one_that_waits_is_not()
+    {
+        var (factory, logs) = Host();
+        using var _ = factory;
+        await using (var mcp = await factory.ConnectAsync(PiStub.TokenA))
+        {
+            await mcp.CallToolAsync("get_project", new Dictionary<string, object?> { ["projectId"] = "p1" });
+            factory.Pi.ToolCallDelay = TimeSpan.FromSeconds(2);
+            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                mcp.CallToolAsync("get_project", new Dictionary<string, object?> { ["projectId"] = "p2" }, cancellationToken: cts.Token).AsTask());
+        }
+
+        var lines = await LinesAsync(logs, 2, "tools/call");
+        var calls = lines.Where(l => l.Contains("MCP tools/call get_project")).ToList();
+        Assert.True(calls.Count == 2, string.Join("\n", lines));
+        Assert.Single(calls, l => l.Contains("client went away first"));
+    }
+
+    [Fact]
+    public async Task Refusals_say_why_and_a_remembered_rejection_says_so()
+    {
+        var (factory, logs) = Host();
+        using var _ = factory;
+        var client = factory.Client();
+        const string list = """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""";
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(Post(list, token: null))).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(Post(list, PiStub.RejectedToken))).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(Post(list, PiStub.RejectedToken))).StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.SendAsync(Post(list, PiStub.BrokenToken))).StatusCode);
+
+        var lines = await LinesAsync(logs, 4, "tools/list");
+        var rejected = TokenHash.Of(PiStub.RejectedToken)[..8];
+        Assert.Contains(lines, l => l.Contains("MCP tools/list -> 401") && l.Contains("; auth missing; token none; "));
+        Assert.Contains(lines, l => l.Contains("MCP tools/list -> 401") && l.Contains($"; auth rejected; token {rejected}; "));
+        Assert.Contains(lines, l => l.Contains("MCP tools/list -> 401") && l.Contains($"; auth rejected, remembered; token {rejected}; "));
+        Assert.Contains(lines, l => l.Contains("MCP tools/list -> 503") && l.Contains("; auth unavailable; "));
+    }
+
+    [Fact]
+    public async Task Client_supplied_text_cannot_forge_log_lines_and_initialize_names_the_client()
+    {
+        var (factory, logs) = Host();
+        using var _ = factory;
+        var client = factory.Client();
+
+        await client.SendAsync(Post("""{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x\nMCP forged -> 200","arguments":{}}}""",
+            PiStub.TokenA, userAgent: "Claude-User (test)"));
+        await client.SendAsync(Post("""{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"claude-ai","version":"0.1.0"}}}""",
+            PiStub.TokenA));
+        await client.SendAsync(Post("not json", PiStub.TokenA));
+        await client.GetAsync("/mcp");
+
+        var lines = await LinesAsync(logs, 4, "tools/call", "initialize", "(unreadable", "GET");
+        Assert.Contains(lines, l => l.Contains("MCP tools/call x?MCP forged -? 200 -> ") && l.EndsWith("client Claude-User (test) "));
+        Assert.DoesNotContain(lines, l => l.Contains("\nMCP forged"));
+        Assert.Contains(lines, l => l.Contains("MCP initialize (claude-ai 0.1.0, protocol 2025-06-18) -> "));
+        Assert.Contains(lines, l => l.Contains("MCP (unreadable body) -> "));
+        Assert.Contains(lines, l => l.Contains("MCP GET -> "));
+    }
+}

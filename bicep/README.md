@@ -133,6 +133,20 @@ the caller's identity and the protocol, and add a log search alert (`Microsoft.I
 publishes and SCM sign-ins by anyone other than the deployer identity. It isn't in the template because the
 column names haven't been checked against real rows.
 
+### Reading the MCP request log
+
+The server writes one line per request to `/mcp`: the JSON-RPC methods (with the tool name or resource URI), how it
+ended (status, `(tool error)`, `client went away first`), why authentication refused it (`missing`, `malformed`,
+`rejected`, `unavailable`, `limited`; `remembered` means no new call to PI), the first 8 hex digits of the token's
+SHA-256, and the User-Agent. Never arguments, results or the token. In the workspace:
+
+```kusto
+AppTraces
+| where Message startswith "MCP "
+| project TimeGenerated, Message
+| order by TimeGenerated desc
+```
+
 ## 10. Cutting off the deploy identity
 
 If the deploy trust may be misused (a compromised workflow, branch or GitHub account), cut it off in Azure. The

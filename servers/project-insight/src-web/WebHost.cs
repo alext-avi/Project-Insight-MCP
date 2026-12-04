@@ -40,6 +40,7 @@ public static class WebHost
         });
 
         services.AddMemoryCache();
+        services.AddHttpContextAccessor(); // the tool-call filter reports each tool's outcome to the MCP request log
         services.AddTransient<PiErrorScrubbingHandler>();
         services.AddHttpClient(PiIdentityClient.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(10))
             // A redirect would carry the bearer token to wherever PI points; treat any 3xx as an outage instead.
@@ -98,6 +99,12 @@ public static class WebHost
             .WithRequestFilters(f => f.AddCallToolFilter(next => async (context, ct) =>
             {
                 var result = await next(context, ct);
+                if (context.Services!.GetService<IHttpContextAccessor>()?.HttpContext?.Items[typeof(McpRequestLog.ToolOutcome)]
+                    is McpRequestLog.ToolOutcome outcome)
+                {
+                    outcome.Error = result.IsError == true;
+                    outcome.Finished = true;
+                }
                 var token = context.Services!.GetRequiredService<ApiTokenAccessor>().ApiToken;
                 return string.IsNullOrEmpty(token) ? result : ToolResultScrubber.Scrub(result, token);
             }));
@@ -139,6 +146,8 @@ public static class WebHost
         app.UseForwardedHeaders();
         if (!app.Environment.IsDevelopment())
             app.UseHsts();
+        // Ahead of the origin guard, rate limits and authentication, so the requests they turn away are logged too.
+        app.UseMiddleware<McpRequestLog>();
         app.UseMiddleware<OriginGuard>();
         app.UseRateLimiter();
         app.UseAuthentication();
