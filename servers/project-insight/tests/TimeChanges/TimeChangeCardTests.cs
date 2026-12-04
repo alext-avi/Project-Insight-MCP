@@ -33,6 +33,68 @@ public class TimeChangeCardTests
     }
 
     [Fact]
+    public void Card_reports_its_size_only_once_it_shows_the_draft_and_pins_the_page_to_that_height()
+    {
+        // Claude fixes the frame at the first height it sees, so the "Waiting for the draft" state must not report.
+        Assert.Contains("if ((!state.view && !state.error) || state.reloading) return; // still waiting for the draft", Html);
+        // A host can read the size from the page rather than the message, so the page's own height is the content's.
+        Assert.Contains("const height = width > 0 ? Math.ceil(app.getBoundingClientRect().height) : 0;", Html);
+        Assert.Contains("document.documentElement.style.height = height + \"px\";", Html);
+        // Browsers don't run animation frames in a hidden or offscreen frame, so the size isn't measured in one.
+        Assert.DoesNotContain("requestAnimationFrame", Html);
+        Assert.Contains("new ResizeObserver(() => reportSize()).observe(app);", Html);
+        Assert.Contains("window.addEventListener(\"resize\"", Html);
+        Assert.Contains("notify(\"ui/notifications/size-changed\", { width, height });", Html);
+    }
+
+    [Fact]
+    public void Card_holding_a_draft_always_reports_a_height_even_when_it_cannot_measure_one()
+    {
+        // #54: a frame kept display:none (or with no width) until the host hears a size measures 0. Saying nothing
+        // then leaves the card hidden for good, and at zero width the measured height is a meaningless sliver.
+        // So the card sends an estimate, and the real height once the frame is laid out.
+        var unmeasurable = Html.IndexOf("if (width <= 0 || height <= 0) {", StringComparison.Ordinal);
+        Assert.True(unmeasurable > 0);
+        var estimate = Html.IndexOf("notify(\"ui/notifications/size-changed\", { height: estimate });", StringComparison.Ordinal);
+        Assert.True(estimate > unmeasurable);
+        // The estimate never pins the page's height: that is set from a real measurement only.
+        Assert.True(estimate < Html.IndexOf("document.documentElement.style.height", StringComparison.Ordinal));
+        Assert.Contains("function estimateHeight()", Html);
+        Assert.DoesNotContain("if (height <= 0) return;", Html);
+        Assert.DoesNotContain("if (width <= 0) return;", Html);
+    }
+
+    [Fact]
+    public void Card_tells_the_model_what_its_buttons_did()
+    {
+        // #53: after Confirm on the card the model didn't know the changes were written.
+        Assert.Contains("tellModel(name, textOf(result));", Html);
+        Assert.Contains("request(\"ui/update-model-context\", { content: [{ type: \"text\", text: \"Project Insight card: \" + text }] })", Html);
+        Assert.Contains("if (tool === \"confirm_time_changes\")", Html);
+        Assert.Contains("request(\"ui/message\", { role: \"user\", content: [{ type: \"text\", text: \"I pressed Confirm on the card. \" + text }] })", Html);
+        // The 2026-01-26 spec defines no capability flag for either, so a host that takes them may not advertise it.
+        Assert.DoesNotContain("hostCapabilities", Html);
+    }
+
+    [Fact]
+    public void Card_reshown_without_structured_content_reads_its_draft_from_the_text()
+    {
+        // #53: hosts can re-show a card (a reloaded chat) with only the text, which names the draft.
+        Assert.Contains("const id = draftIdIn(state.error || \"\");", Html);
+        Assert.Contains("refresh(id, true).finally(() => { state.reloading = false; render(); });", Html);
+        // A host that keeps the first height mustn't keep the text's while the draft loads.
+        var reloading = Html.IndexOf("state.reloading = true;", StringComparison.Ordinal);
+        Assert.True(reloading > 0);
+        // ...and it is marked before the text is first drawn, since drawing reports the size.
+        Assert.True(reloading < Html.IndexOf("render();", Html.IndexOf("state.error = textOf(result) || null;", StringComparison.Ordinal), StringComparison.Ordinal));
+        // Only that re-read drops the message: after a failed button the error stays on the card.
+        Assert.Contains("if (reshown) state.error = null;", Html);
+        Assert.Contains("if (failed && id) refresh(id);", Html);
+        // An undo draft's text names the receipt it reverses first; that is not the card's draft.
+        Assert.Contains("const reverses = /reverses (d_[a-z0-9]{10})\\b/.exec(text);", Html);
+    }
+
+    [Fact]
     public void Card_has_light_and_dark_tokens()
     {
         Assert.Contains(":root {", Html);
@@ -128,5 +190,36 @@ public class TimeChangeCardTests
         Assert.Contains("if (isHttps(w.timesheetUrl))", Html);
         Assert.Contains("if (w && isHttps(w.timesheetUrl))", Html);
         Assert.DoesNotContain("if (w.timesheetUrl)", Html);
+    }
+
+    [Fact]
+    public void Card_labels_pto_rows()
+    {
+        Assert.Contains(".row.pto", Html);
+        Assert.Equal(3, System.Text.RegularExpressions.Regex.Matches(Html, "--pto:").Count);
+        // A PTO whose code couldn't be read (its person's PTO list was unreadable) is just "PTO", as in the text.
+        Assert.Contains("return timeCodeName ? \"PTO · \" + timeCodeName : \"PTO\";", Html);
+        Assert.DoesNotContain("time off", Html);
+        Assert.Contains("\"PTO \" + (r.ptoEntryId || r.savedId)", Html);
+        Assert.Contains("t.ptoDelta", Html);
+        Assert.Contains("update_pto: \"update\"", Html);
+    }
+
+    [Fact]
+    public void Card_row_delta_takes_off_the_hours_the_day_counted_for_the_row()
+    {
+        // A PTO whose linked entry was edited in PI counted that entry's hours in the day, not the PTO record's.
+        // 0 means PI's search didn't list the linked entry: the PTO's hours are still what the row removes in PI.
+        Assert.Contains("const counted = r.countedBeforeHours ? r.countedBeforeHours : (r.before ? r.before.hours : 0);", Html);
+        Assert.Contains("const diff = (removing ? 0 : r.after.hours) - (adding ? 0 : counted);", Html);
+    }
+
+    [Fact]
+    public void Card_compares_time_code_ids_ignoring_case_as_the_server_does()
+    {
+        // PI's ids are GUIDs; the server treats a code id in another case as the same code, so "was" must not show.
+        Assert.Contains("function sameId(a, b)", Html);
+        Assert.Contains("!sameId(r.before.timeCodeId, r.after.timeCodeId)", Html);
+        Assert.DoesNotContain("r.before.timeCodeId !== r.after.timeCodeId", Html);
     }
 }

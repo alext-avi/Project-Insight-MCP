@@ -159,7 +159,7 @@ public static class ProjectInsightServer
                 return ToSdkResult(await mcp.ExecuteToolAsync(call, CancellationToken.None));
             })
             .WithTools(TimeChangeTools.Create().Where(t => options.ExposeTool(t.ProtocolTool.Name)))
-            .WithResources([TimeChangeTools.CreateCard()])
+            .WithResources(TimeChangeTools.CreateCard())
             // Every tool call, adapter or SDK-native, goes through the gate, in its caller's queue.
             // Cancellation only applies while a call is queued. Once started it runs to completion,
             // as before the SDK (the SDK then sends no response, per spec): stopping midway could

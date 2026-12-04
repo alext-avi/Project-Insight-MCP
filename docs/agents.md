@@ -22,7 +22,7 @@ This is a **Model Context Protocol (MCP) server** that integrates with the **Pro
 
 4. **`src-web/`**: the remote host on App Service
    - `/mcp` (stateless streamable HTTP), the OAuth endpoints (`/register`, `/authorize`, `/token`) and `/healthz`
-   - The access token a client holds is the user's own PI token; `Auth:AllowedPiUserIds` limits who may connect
+   - The access token a client holds is the user's own PI token; anyone PI accepts may connect, with their own permissions
    - Per-IP rate limits, Table and Blob storage for OAuth state and drafts
    - The sign-in tools (`complete_authentication`, `link_pi_account`, `complete_pi_link`) are hidden here
 
@@ -48,6 +48,13 @@ ambiguous). Summarize the draft and ask the user; commit with `commit_time_chang
 agree, or let them press Confirm on the card. A stale result means the affected days changed in
 Project Insight since planning: read them again and re-plan. `undo_time_changes` drafts the reverse
 of a commit for 24 hours.
+
+PTO goes through the same flow. Add `create_pto {date, hours, timeCode name or timeCodeId,
+description?, user?}`, `update_pto {ptoEntryId plus only the fields to change}` or `delete_pto {ptoEntryId}`
+to `changes`, and prefer that over the direct `*_pto_entry` tools, which write immediately with no review or
+undo. PTO creates its own linked time entry, so never add a time entry for the same time off. Time-code names
+resolve against the person's own PTO history: an unknown name returns a clarification, an unknown id returns a
+warning. See [PTO.md](PTO.md) for details.
 
 ## 🚀 Getting Started
 
@@ -86,7 +93,6 @@ export Storage__Mode=Local
 export ProjectInsight__BaseUrl=https://your-tenant.projectinsight.net/api/
 export ProjectInsight__DraftsPath=/tmp/pi-drafts
 export Web__PublicBaseUrl=https://localhost:5001
-export Auth__AllowedPiUserIds=<your-pi-user-id>
 dotnet run --project servers/project-insight/src-web/ProjectInsightMCP.Web.csproj --urls https://localhost:5001
 ```
 
@@ -194,9 +200,8 @@ ProjectInsight/
 
 1. **No shared token**: the web host passes each user's own PI token through and refuses to start with `ProjectInsight:ApiToken` set
 2. **HTTPS**: the web host is HTTPS only
-3. **Allow list**: `Auth:AllowedPiUserIds` limits who can connect
-4. **Token handling**: bearer tokens, authorization codes and activation codes never appear in logs or telemetry
-5. **Input Validation**: All MCP inputs are validated against schemas
+3. **Token handling**: bearer tokens, authorization codes and activation codes never appear in logs or telemetry
+4. **Input Validation**: All MCP inputs are validated against schemas
 
 ## 🚀 Deployment
 
