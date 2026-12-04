@@ -40,7 +40,7 @@ public static class WebHost
         });
 
         services.AddMemoryCache();
-        services.AddHttpContextAccessor(); // the tool-call filter reports each tool's outcome to the MCP request log
+        services.AddHttpContextAccessor(); // the MCP outgoing filter reports each answer to the request log
         services.AddTransient<PiErrorScrubbingHandler>();
         services.AddHttpClient(PiIdentityClient.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(10))
             // A redirect would carry the bearer token to wherever PI points; treat any 3xx as an outage instead.
@@ -96,15 +96,10 @@ public static class WebHost
             ServerVersion = ProjectInsightServer.VersionOf(typeof(WebHost).Assembly),
             ExposeTool = name => !HiddenTools.Contains(name)
         }).WithHttpTransport(o => o.Stateless = true)
+            .WithMessageFilters(f => f.AddOutgoingFilter(McpRequestLog.OutgoingFilter)) // answers, for the request log
             .WithRequestFilters(f => f.AddCallToolFilter(next => async (context, ct) =>
             {
                 var result = await next(context, ct);
-                if (context.Services!.GetService<IHttpContextAccessor>()?.HttpContext?.Items[typeof(McpRequestLog.Record)]
-                    is McpRequestLog.Record record)
-                {
-                    record.ToolError = result.IsError == true;
-                    record.ToolFinished = true;
-                }
                 var token = context.Services!.GetRequiredService<ApiTokenAccessor>().ApiToken;
                 return string.IsNullOrEmpty(token) ? result : ToolResultScrubber.Scrub(result, token);
             }));
