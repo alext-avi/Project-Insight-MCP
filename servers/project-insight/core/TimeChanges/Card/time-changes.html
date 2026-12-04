@@ -110,7 +110,7 @@
   "use strict";
 
   const app = document.getElementById("app");
-  const state = { view: null, token: null, busy: false, error: null, toggled: new Set(), refreshed: false };
+  const state = { view: null, token: null, busy: false, error: null, toggled: new Set(), refreshed: false, reloading: false };
   const pending = new Map();
   let nextId = 1;
 
@@ -196,6 +196,14 @@
     takeToken(result);
     if (!view) {
       state.error = textOf(result) || null;
+      // A host can re-show a card (a reloaded chat) without structuredContent. The text names the draft, so read it.
+      // Until it has, the card reports no size, so a host that keeps the first height doesn't keep the text's.
+      const id = draftIdIn(state.error || "");
+      if (!state.refreshed && id) {
+        state.refreshed = true;
+        state.reloading = true;
+        refresh(id, true).finally(() => { state.reloading = false; render(); });
+      }
       render();
       return;
     }
@@ -209,12 +217,20 @@
     }
   }
 
-  async function refresh(id) {
+  // The draft a tool result's text is about: "Draft d_…:", "Committed d_…:", but "Undo draft (reverses d_old) d_new:".
+  function draftIdIn(text) {
+    const reverses = /reverses (d_[a-z0-9]{10})\b/.exec(text);
+    return (text.match(/\bd_[a-z0-9]{10}\b/g) || []).find((id) => !reverses || id !== reverses[1]) || null;
+  }
+
+  // Re-reads the draft. Only a card re-shown from text drops its message; after a failed action the error stays.
+  async function refresh(id, reshown) {
     try {
       const result = await request("tools/call", { name: "get_time_changes", arguments: { id } });
       const view = readView(result);
       if (view && view.kind === "draft") {
         state.view = view;
+        if (reshown) state.error = null;
         render();
       }
     } catch (_) { /* keep showing what we have */ }
@@ -232,7 +248,10 @@
       const result = await request("tools/call", { name, arguments: args }, slow ? 300000 : 60000);
       takeToken(result);
       const view = readView(result);
-      if (view && view.kind === "draft") state.view = view;
+      if (view && view.kind === "draft") {
+        state.view = view;
+        tellModel(name, textOf(result));
+      }
       else { state.error = (view && view.message) || textOf(result) || "Something went wrong."; failed = true; }
     } catch (e) {
       state.error = e.message;
@@ -242,6 +261,18 @@
     render();
     // The server may have acted despite the error (e.g. a timeout): re-read the real status.
     if (failed && id) refresh(id);
+  }
+
+  // The model doesn't see what the card's buttons do, so tell it. The context update is for its next turn. After
+  // Confirm it also gets a chat message, so it hears straight away that the changes were written (or why not) and
+  // doesn't commit or report "nothing changed" itself. Committing again would be harmless: the server hands back the
+  // committed draft. The 2026-01-26 spec has no capability flag for either, so both are tried; a host that doesn't
+  // take them answers with an error, which is ignored.
+  function tellModel(tool, text) {
+    if (!text) return;
+    request("ui/update-model-context", { content: [{ type: "text", text: "Project Insight card: " + text }] }).catch(() => {});
+    if (tool === "confirm_time_changes")
+      request("ui/message", { role: "user", content: [{ type: "text", text: "I pressed Confirm on the card. " + text }] }).catch(() => {});
   }
 
   // Only https links leave the card, so a stored URL can never run script or go out unencrypted.
@@ -572,19 +603,43 @@
   // Tell the host how big the card is, once it shows something to review, and again whenever that changes. Claude
   // fixes the frame at the first height it sees, so the card says nothing about its size while it is still waiting
   // for the draft. It also sets the page's own height to the content's, since a host can read the size from the page
-  // instead of from the message. Not measured in an animation frame: browsers don't run those in a hidden or
-  // offscreen frame, and some hosts keep the frame hidden until they hear a size.
+  // instead of from the message. render() measures synchronously; the observer and the resize event catch later
+  // changes once the frame is drawn.
   let lastSize = "";
   function reportSize() {
-    if (!state.view && !state.error) return; // still waiting for the draft
-    const height = Math.ceil(app.getBoundingClientRect().height);
-    if (height <= 0) return; // hidden: no layout yet; the observer or a resize reports once it has one
+    if ((!state.view && !state.error) || state.reloading) return; // still waiting for the draft
     const width = Math.ceil(window.innerWidth);
+    const height = width > 0 ? Math.ceil(app.getBoundingClientRect().height) : 0;
+    if (width <= 0 || height <= 0) {
+      // A frame kept display:none, or with no width, can't be measured (at zero width the card wraps to a sliver
+      // thousands of pixels tall). A host that shows the frame only once it hears a size would then never show it,
+      // so send an estimate; the observer and the resize event send the real height once the frame is laid out.
+      const estimate = estimateHeight();
+      if ("~" + estimate === lastSize) return;
+      lastSize = "~" + estimate;
+      notify("ui/notifications/size-changed", { height: estimate });
+      return;
+    }
     document.documentElement.style.height = height + "px";
     if (width + "x" + height === lastSize) return;
     lastSize = width + "x" + height;
-    // A frame with no width yet would ask the host for zero width; send only the height then.
-    notify("ui/notifications/size-changed", width > 0 ? { width, height } : { height });
+    notify("ui/notifications/size-changed", { width, height });
+  }
+
+  // Roughly what render() draws: header, totals and buttons, then per week a heading and a line per day, with the
+  // rows of the days that start open. Generous rather than short, so a host that keeps the first height clips less.
+  function estimateHeight() {
+    const d = state.view && state.view.draft;
+    if (!d) return 120;
+    let h = 220;
+    for (const w of d.weeks || []) {
+      h += 44;
+      for (const dv of w.days || []) {
+        h += 30;
+        if (dv.hasChanges) h += 36 * (dv.context || []).length + 44 * (dv.rowIndexes || []).length;
+      }
+    }
+    return h;
   }
   if (typeof ResizeObserver === "function") new ResizeObserver(() => reportSize()).observe(app);
   // A frame shown after being display:none gets a viewport but may not wake the observer.
