@@ -18,7 +18,9 @@ namespace ProjectInsightMCP.Server;
 /// </summary>
 internal static class TimeChangeTools
 {
-    public const string CardUri = "ui://project-insight/time-changes.html";
+    // Hosts keep a card under the URI they fetched it from (Claude kept showing the pre-2.2.0 card), so the URI
+    // carries a hash of the card's content and changes whenever the card does.
+    public static readonly string CardUri = "ui://project-insight/time-changes-" + TimeChangeCard.Version + ".html";
 
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -33,20 +35,24 @@ internal static class TimeChangeTools
     private static readonly string[] ModelAndApp = [McpUiToolVisibility.Model, McpUiToolVisibility.App];
 
     private const string PlanDescription =
-        "Draft changes to Project Insight time entries for the user to review. Writes nothing to Project Insight: " +
+        "Draft changes to Project Insight time entries and PTO for the user to review. Writes nothing to Project Insight: " +
         "returns a draft (shown to the user as a review card where supported), or a clarification when a name is " +
         "ambiguous. Each change is one of: create {date, hours, taskId or project + task names, description?, billable?, user?}, " +
-        "update {timeEntryId plus only the fields to change}, delete {timeEntryId}. After planning, summarize the draft " +
+        "update {timeEntryId plus only the fields to change}, delete {timeEntryId}, " +
+        "create_pto {date, hours, timeCode name or timeCodeId, description?, user?}, " +
+        "update_pto {ptoEntryId plus only the fields to change}, delete_pto {ptoEntryId}. " +
+        "Prefer this over create_pto_entry/update_pto_entry/delete_pto_entry. PTO creates its own linked time entry; " +
+        "never add a time entry for PTO. After planning, summarize the draft " +
         "and ask the user to confirm; only commit when they agree.";
 
     private const string CommitDescription =
         "Apply a draft from plan_time_changes or undo_time_changes to Project Insight, all or nothing. Only call this " +
         "after the user has agreed to the draft. Refused if the affected days changed in Project Insight since the draft " +
-        "was made (draft again) or if the draft expired (24 hours).";
+        "was made (draft again) or if the draft expired (24 hours). Includes PTO rows.";
 
     private const string UndoDescription =
         "Draft the reverse of a committed draft (pass its id as receiptId). Returns a new draft that must be confirmed " +
-        "or committed like any other. Available for 24 hours after commit.";
+        "or committed like any other. Available for 24 hours after commit. Includes PTO rows.";
 
     public static IReadOnlyList<McpServerTool> Create() =>
     [
@@ -61,30 +67,43 @@ internal static class TimeChangeTools
         Tool("get_time_changes", "Show a time-change draft or receipt by id, with its current status.", Get, ModelAndApp, readOnly: true)
     ];
 
-    public static McpServerResource CreateCard() => McpServerResource.Create(
-        () => new TextResourceContents
+    // A chat from before a deploy still holds the URI it was given then. The template serves those URIs (the bare
+    // pre-hash one and any earlier hash) the current card rather than an unknown-resource error. It isn't listed,
+    // so hosts that list resources still see, and cache, the card under its current URI.
+    private const string EarlierCardUris = "ui://project-insight/time-changes{version}.html";
+
+    public static IReadOnlyList<McpServerResource> CreateCard() =>
+    [
+        McpServerResource.Create(() => CardContents(CardUri), CardOptions(CardUri, "time-changes")),
+        McpServerResource.Create(
+            (RequestContext<ReadResourceRequestParams> context) => CardContents(context.Params!.Uri),
+            CardOptions(EarlierCardUris, "time-changes-earlier"))
+    ];
+
+    private static TextResourceContents CardContents(string uri) => new()
+    {
+        Uri = uri,
+        MimeType = McpApps.HtmlMimeType,
+        Text = TimeChangeCard.Html,
+        // MCP Apps reads UI metadata from the resource contents: no network access for the card.
+        Meta = new JsonObject
         {
-            Uri = CardUri,
-            MimeType = McpApps.HtmlMimeType,
-            Text = TimeChangeCard.Html,
-            // MCP Apps reads UI metadata from the resource contents: no network access for the card.
-            Meta = new JsonObject
+            ["ui"] = new JsonObject
             {
-                ["ui"] = new JsonObject
-                {
-                    ["csp"] = new JsonObject { ["connectDomains"] = new JsonArray(), ["resourceDomains"] = new JsonArray() },
-                    ["prefersBorder"] = true
-                }
+                ["csp"] = new JsonObject { ["connectDomains"] = new JsonArray(), ["resourceDomains"] = new JsonArray() },
+                ["prefersBorder"] = true
             }
-        },
-        new McpServerResourceCreateOptions
-        {
-            UriTemplate = CardUri,
-            Name = "time-changes",
-            Title = "Time changes review card",
-            Description = "Review card for Project Insight time-entry drafts.",
-            MimeType = McpApps.HtmlMimeType
-        });
+        }
+    };
+
+    private static McpServerResourceCreateOptions CardOptions(string uriTemplate, string name) => new()
+    {
+        UriTemplate = uriTemplate,
+        Name = name,
+        Title = "Time changes review card",
+        Description = "Review card for Project Insight time-entry and PTO drafts.",
+        MimeType = McpApps.HtmlMimeType
+    };
 
     private static McpServerTool Tool(string name, string description, Delegate handler, string[] visibility,
         bool readOnly = false, bool destructive = false)
