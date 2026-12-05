@@ -19,7 +19,10 @@ public sealed partial class PiBearerHandler(
     : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
     public const string SchemeName = "PiBearer";
-    private const string Outcome = "pi.auth.outcome";
+    /// <summary>HttpContext item: how authentication ended. Read by the challenge and by the MCP request log.</summary>
+    public const string Outcome = "pi.auth.outcome";
+    /// <summary>HttpContext item: true when the outcome came from the identity cache, with no call to PI.</summary>
+    public const string Remembered = "pi.auth.remembered";
 
     // RFC 6750 b64token. Anything else never reaches a header parser that could echo it in an exception.
     [GeneratedRegex(@"^[A-Za-z0-9\-._~+/]+=*$")]
@@ -29,12 +32,20 @@ public sealed partial class PiBearerHandler(
     {
         var header = Request.Headers.Authorization.ToString();
         if (!header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+        {
+            Context.Items[Outcome] = "missing";
             return AuthenticateResult.NoResult();
+        }
         var token = header["Bearer ".Length..].Trim();
         if (token.Length is 0 or > 4096 || !Token68().IsMatch(token))
+        {
+            Context.Items[Outcome] = "malformed";
             return AuthenticateResult.Fail("Malformed bearer token.");
+        }
 
-        if (!identity.IsCached(token))
+        var cached = identity.IsCached(token);
+        Context.Items[Remembered] = cached;
+        if (!cached)
         {
             using var lease = unknownTokens.AttemptAcquire(Context);
             if (!lease.IsAcquired)
@@ -51,8 +62,10 @@ public sealed partial class PiBearerHandler(
                 Context.Items[Outcome] = "unavailable";
                 return AuthenticateResult.Fail("Project Insight is unavailable.");
             case PiIdentityStatus.Rejected:
+                Context.Items[Outcome] = "rejected";
                 return AuthenticateResult.Fail("Project Insight rejected the token.");
         }
+        Context.Items[Outcome] = "ok";
 
         // The MCP endpoint is stateless, so tools resolve services from this request's scope.
         var services = Context.RequestServices;

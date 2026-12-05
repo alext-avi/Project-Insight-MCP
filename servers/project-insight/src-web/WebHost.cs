@@ -40,6 +40,7 @@ public static class WebHost
         });
 
         services.AddMemoryCache();
+        services.AddHttpContextAccessor(); // the MCP outgoing filter reports each answer to the request log
         services.AddTransient<PiErrorScrubbingHandler>();
         services.AddHttpClient(PiIdentityClient.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(10))
             // A redirect would carry the bearer token to wherever PI points; treat any 3xx as an outage instead.
@@ -95,6 +96,7 @@ public static class WebHost
             ServerVersion = ProjectInsightServer.VersionOf(typeof(WebHost).Assembly),
             ExposeTool = name => !HiddenTools.Contains(name)
         }).WithHttpTransport(o => o.Stateless = true)
+            .WithMessageFilters(f => f.AddOutgoingFilter(McpRequestLog.OutgoingFilter)) // answers, for the request log
             .WithRequestFilters(f => f.AddCallToolFilter(next => async (context, ct) =>
             {
                 var result = await next(context, ct);
@@ -139,10 +141,14 @@ public static class WebHost
         app.UseForwardedHeaders();
         if (!app.Environment.IsDevelopment())
             app.UseHsts();
+        // Ahead of the origin guard, rate limits and authentication, so the requests they turn away are logged too (by
+        // HTTP method: their bodies are never read).
+        app.UseMiddleware<McpRequestLog>();
         app.UseMiddleware<OriginGuard>();
         app.UseRateLimiter();
         app.UseAuthentication();
         app.UseAuthorization();
+        app.Use(McpRequestLog.DescribeAdmitted); // reads an admitted request's body for its log line
         app.MapOAuthMetadata();
         app.MapClientRegistration();
         app.MapAuthorize();
