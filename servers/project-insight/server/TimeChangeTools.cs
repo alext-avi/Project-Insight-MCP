@@ -88,10 +88,10 @@ internal static class TimeChangeTools
     }
 
     private static CallToolResult Report(
-        [Description("What the card reached: started, tool-input, tool-result, sized, no-result or error.")] string stage,
+        [Description("How the card settled: shown, no-result, not-sized, late-shown or error.")] string stage,
         RequestContext<CallToolRequestParams> context,
         [Description("The draft or receipt id, once the card knows it.")] string? draftId = null,
-        [Description("Host, timings and sizes.")] string? detail = null)
+        [Description("What the card went through: host, timings and sizes.")] string? detail = null)
     {
         context.Services!.GetRequiredService<ILoggerFactory>().CreateLogger("ProjectInsightMCP.Card").LogInformation(
             "Card {Stage} {Draft}: {Detail}", Clean(stage, 40) ?? "?", Clean(draftId, 40) ?? "(no draft)", Clean(detail, 300) ?? "");

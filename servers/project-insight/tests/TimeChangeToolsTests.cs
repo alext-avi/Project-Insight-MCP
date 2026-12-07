@@ -80,6 +80,10 @@ public sealed class TimeChangeToolsTests : IAsyncLifetime
     private async Task<Dictionary<string, Tool>> ListTimeChangeTools()
         => (await _client.ListToolsAsync()).Where(t => ToolNames.Contains(t.Name)).ToDictionary(t => t.Name, t => t.ProtocolTool);
 
+    private async Task<Dictionary<string, Tool>> ListTimeChangeAndReportTools()
+        => (await _client.ListToolsAsync()).Where(t => ToolNames.Contains(t.Name) || t.Name == TimeChangeTools.ReportToolName)
+            .ToDictionary(t => t.Name, t => t.ProtocolTool);
+
     [Fact]
     public async Task Six_tools_link_to_the_card_with_the_right_visibility_and_annotations()
     {
@@ -106,9 +110,9 @@ public sealed class TimeChangeToolsTests : IAsyncLifetime
     [Fact]
     public async Task Time_change_tools_match_snapshot()
     {
-        var tools = await ListTimeChangeTools();
+        var tools = await ListTimeChangeAndReportTools();
         // The card's URI carries a hash of the card, which changes with every card edit; the snapshot keeps a placeholder.
-        var current = JsonNode.Parse(new JsonArray(ToolNames.Select(n => JsonSerializer.SerializeToNode(tools[n], McpJsonUtilities.DefaultOptions)).ToArray())
+        var current = JsonNode.Parse(new JsonArray(ToolNames.Append(TimeChangeTools.ReportToolName).Select(n => JsonSerializer.SerializeToNode(tools[n], McpJsonUtilities.DefaultOptions)).ToArray())
             .ToJsonString().Replace(CardUri, "ui://project-insight/time-changes-{version}.html"))!.AsArray();
         var path = SnapshotPath();
         if (Environment.GetEnvironmentVariable("UPDATE_SNAPSHOTS") == "1")
@@ -152,14 +156,14 @@ public sealed class TimeChangeToolsTests : IAsyncLifetime
         var writes = _pi.Writes.Count;
         var result = await _client.CallToolAsync(TimeChangeTools.ReportToolName, new Dictionary<string, object?>
         {
-            ["stage"] = "tool-result", ["draftId"] = "d_abcdefghij", ["detail"] = "structured, kind draft, 812 ms\nCard forged"
+            ["stage"] = "shown", ["draftId"] = "d_abcdefghij", ["detail"] = "card x1, size 600x300 at 812ms\nCard forged"
         });
         Assert.NotEqual(true, result.IsError);
-        await _client.CallToolAsync(TimeChangeTools.ReportToolName, new Dictionary<string, object?> { ["stage"] = "started" });
+        await _client.CallToolAsync(TimeChangeTools.ReportToolName, new Dictionary<string, object?> { ["stage"] = "no-result" });
 
         Assert.Equal(writes, _pi.Writes.Count);
-        Assert.Contains(_logs.Lines, l => l.StartsWith("ProjectInsightMCP.Card Information: Card tool-result d_abcdefghij: structured, kind draft, 812 ms?Card forged"));
-        Assert.Contains(_logs.Lines, l => l.StartsWith("ProjectInsightMCP.Card Information: Card started (no draft): "));
+        Assert.Contains(_logs.Lines, l => l.StartsWith("ProjectInsightMCP.Card Information: Card shown d_abcdefghij: card x1, size 600x300 at 812ms?Card forged"));
+        Assert.Contains(_logs.Lines, l => l.StartsWith("ProjectInsightMCP.Card Information: Card no-result (no draft): "));
         Assert.DoesNotContain(_logs.Lines, l => l.Contains('\n') && l.Contains("Card forged"));
     }
 
