@@ -34,6 +34,8 @@ public class Program
         // All logging goes to stderr so stdout is reserved for MCP protocol
         builder.Logging.AddConsole(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
+        // The review card's reports of how it loaded (TimeChangeTools.ReportToolName), for diagnosing hosts.
+        builder.Logging.AddFilter("ProjectInsightMCP.Card", LogLevel.Information);
 
         builder.Services.AddProjectInsightServices(builder.Configuration);
         // Like WithStdioServerTransport (incl. its BufferedStream on stdout), but stdin EOF

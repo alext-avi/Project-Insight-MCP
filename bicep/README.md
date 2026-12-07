@@ -140,12 +140,28 @@ ended (status, `(tool error)` for a tool's error result, `(rpc error <code>)`, `
 hung up before its answer was sent), why authentication refused it (`missing`, `malformed`, `rejected`,
 `unavailable`, `limited`; `remembered` means no new call to PI), the first 8 hex digits of the token's SHA-256 (only
 for a header shaped like a token), and the User-Agent. Never arguments, results or the token. A request not signed in
-is logged by its HTTP method only: its body is never read. In the workspace:
+is logged by its HTTP method only: its body is never read.
+
+The time-change card adds its own line, starting `Card`, through a hidden tool: one per card, when it settles, with
+the whole trail (a random card id, the host and how fast it answered `ui/initialize`, when the tool input and result
+came, the size it sent, the frame's size). The stages:
+
+- `shown`: it had its result and sent a measured size. This says the card measured itself, not that the host shows
+  the frame; a frame of 0 width in the trail suggests it doesn't.
+- `no-result`: 20 seconds after the card loaded, no tool result had come. Look for a later `late-shown` from the same
+  card id before concluding the result never came (a slow `plan_time_changes` can take that long).
+- `not-sized`: it had its result but no measurable frame after 20 seconds (an estimate only).
+- `late-shown`: shown after a `no-result`. `error`: an uncaught script error after its report.
+
+A `plan_time_changes` with no `Card` line after it suggests the host never drew the card, or drew it without a
+working connection to it (the card reports only once `ui/initialize` is answered or gives up after 60 s, and the host
+can refuse the call). Each `Card` line shares its request's `OperationId` with that request's `MCP` line, which has
+the token fingerprint. Local (stdio) servers write the lines to stderr. In the workspace:
 
 ```kusto
 AppTraces
-| where Message startswith "MCP "
-| project TimeGenerated, Message
+| where Message startswith "MCP " or Message startswith "Card "
+| project TimeGenerated, OperationId, Message
 | order by TimeGenerated desc
 ```
 

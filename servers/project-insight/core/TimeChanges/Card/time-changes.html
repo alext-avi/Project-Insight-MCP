@@ -146,6 +146,9 @@
     }
 
     switch (msg.method) {
+      case "ui/notifications/tool-input":
+        trail.input = since();
+        break;
       case "ui/notifications/tool-result":
         onToolResult(msg.params);
         break;
@@ -194,6 +197,9 @@
   function onToolResult(result) {
     const view = readView(result);
     takeToken(result);
+    draftSeen = (view && view.draft && view.draft.id) || draftIdIn(textOf(result)) || null;
+    trail.result = (result && result.structuredContent ? "structured" : "text only") + " " + ((view && view.kind) || "none") +
+      (result && result.isError ? " error" : "") + " at " + since();
     if (!view) {
       state.error = textOf(result) || null;
       // A host can re-show a card (a reloaded chat) without structuredContent. The text names the draft, so read it.
@@ -618,12 +624,17 @@
       if ("~" + estimate === lastSize) return;
       lastSize = "~" + estimate;
       notify("ui/notifications/size-changed", { height: estimate });
+      if (!trail.estimate) trail.estimate = estimate + " at " + since();
       return;
     }
     document.documentElement.style.height = height + "px";
     if (width + "x" + height === lastSize) return;
     lastSize = width + "x" + height;
     notify("ui/notifications/size-changed", { width, height });
+    if (!trail.size) {
+      trail.size = width + "x" + height + " at " + since();
+      if (state.view || state.error) report(noResultSent ? "late-shown" : "shown");
+    }
   }
 
   // Roughly what render() draws: header, totals and buttons, then per week a heading and a line per day, with the
@@ -645,6 +656,60 @@
   // A frame shown after being display:none gets a viewport but may not wake the observer.
   window.addEventListener("resize", () => reportSize());
 
+  // ---- diagnostics: the card tells the server what it went through, so a card that never shows can be told apart
+  // from one that never got its draft. One report per card, once it has settled: when it first sends a measured size
+  // ("shown"), or 20 s after it loaded without one ("no-result", or "not-sized" if its result came). A card that then
+  // settles late sends "late-shown"; an uncaught error after a report sends "error". At most three. Each carries the
+  // whole trail, and goes only after initialized, since a host may refuse an app's requests before then. Fire and
+  // forget, with one retry: never in the way of the card. ----
+
+  const born = Date.now();
+  const cardId = Math.random().toString(36).slice(2, 10);
+  const trail = { host: "initialize pending", input: null, result: null, estimate: null, size: null, errors: [] };
+  let draftSeen = null, noResultSent = false, sent = 0, markInitialized;
+  const initialized = new Promise((resolve) => { markInitialized = resolve; });
+  function since() { return (Date.now() - born) + "ms"; }
+  function report(stage) {
+    if (sent >= 3) return;
+    sent++;
+    // Described once initialized, so the report says how initialize went.
+    initialized.then(() => {
+      const detail = [
+        "card " + cardId, trail.host, "input " + (trail.input || "none"), "result " + (trail.result || "none"),
+        "estimate " + (trail.estimate || "none"), "size " + (trail.size || "none"),
+        "frame " + window.innerWidth + "x" + window.innerHeight + " " + document.visibilityState, "at " + since()
+      ].concat(trail.errors.slice(0, 2).map((e) => "error " + e)).join(", ").slice(0, 300);
+      const args = { stage, detail };
+      if (draftSeen) args.draftId = draftSeen;
+      deliver(args, true);
+    });
+  }
+  function deliver(args, retry) {
+    request("tools/call", { name: "report_card_status", arguments: args }, 15000)
+      .catch(() => { if (retry) setTimeout(() => deliver(args, false), 5000); });
+  }
+  function noteError(message) {
+    trail.errors.push(String(message || "unknown").slice(0, 80));
+    if (sent > 0 && trail.errors.length === 1) report("error");
+  }
+  window.addEventListener("error", (e) => noteError(e && e.message));
+  window.addEventListener("unhandledrejection", (e) => noteError(e && e.reason && (e.reason.message || e.reason)));
+  setTimeout(() => {
+    if (trail.size) return;
+    noResultSent = !trail.result;
+    report(trail.result ? "not-sized" : "no-result");
+  }, 20000);
+
+  function describeHost(result) {
+    try {
+      const info = (result && result.hostInfo) || {};
+      const ctx = (result && result.hostContext) || {};
+      const box = Object.entries(ctx.containerDimensions || {}).map(([k, v]) => k + "=" + v).join(" ");
+      return "host " + (info.name || "?") + " " + (info.version || "?") + " at " + since() + ", mode " +
+        (ctx.displayMode || "?") + (box ? ", container " + box : "");
+    } catch (_) { return "host unreadable at " + since(); }
+  }
+
   // ---- start: render immediately, then handshake (render even if the handshake fails) ----
 
   async function start() {
@@ -656,8 +721,10 @@
         appCapabilities: {}
       });
       applyHostContext(result && result.hostContext);
-    } catch (_) { /* hosts that don't answer still get a rendered card */ }
+      trail.host = describeHost(result);
+    } catch (e) { trail.host = "initialize unanswered at " + since() + " (" + e.message + ")"; }
     notify("ui/notifications/initialized", {});
+    markInitialized();
   }
 
   start();

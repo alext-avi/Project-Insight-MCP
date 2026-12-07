@@ -222,4 +222,24 @@ public class TimeChangeCardTests
         Assert.Contains("!sameId(r.before.timeCodeId, r.after.timeCodeId)", Html);
         Assert.DoesNotContain("r.before.timeCodeId !== r.after.timeCodeId", Html);
     }
+
+    [Fact]
+    public void Card_reports_once_how_it_settled_after_initialized()
+    {
+        // Nothing of how a host draws the card reaches the server, so the card says it. One report per card when it
+        // settles (the server's rate limit is shared by every claude.ai user), carrying the whole trail.
+        Assert.Contains("name: \"report_card_status\"", Html);
+        foreach (var stage in new[] { "report(noResultSent ? \"late-shown\" : \"shown\")", "report(trail.result ? \"not-sized\" : \"no-result\")", "report(\"error\")" })
+            Assert.Contains(stage, Html);
+        Assert.Contains("if (sent >= 3) return;", Html);
+        // Sent only once initialized (a host may refuse an app's requests before then), and described then.
+        Assert.Contains("initialized.then(() => {", Html);
+        Assert.True(Html.IndexOf("notify(\"ui/notifications/initialized\", {});", StringComparison.Ordinal)
+            < Html.IndexOf("markInitialized();", StringComparison.Ordinal));
+        // The settle timer starts when the script does, not after a handshake that can take 60 s.
+        Assert.True(Html.IndexOf("}, 20000);", StringComparison.Ordinal) < Html.IndexOf("async function start()", StringComparison.Ordinal));
+        // Fire and forget with one retry: a host that refuses the call changes nothing on the card.
+        Assert.Contains(".catch(() => { if (retry) setTimeout(() => deliver(args, false), 5000); });", Html);
+        Assert.Contains("window.addEventListener(\"unhandledrejection\"", Html);
+    }
 }

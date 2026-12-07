@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using ModelContextProtocol;
 using ModelContextProtocol.Client;
@@ -29,6 +30,7 @@ public sealed class TimeChangeToolsTests : IAsyncLifetime
     private static readonly string CardUri = TimeChangeTools.CardUri;
     private readonly FakeGateway _pi = TimeChangePlannerTests.Seeded();
     private readonly string _drafts = Path.Combine(Path.GetTempPath(), "pi-tools-" + Guid.NewGuid().ToString("N"));
+    private readonly Web.CapturingLoggerProvider _logs = new();
     private IHost _host = null!;
     private McpClient _client = null!;
 
@@ -43,7 +45,7 @@ public sealed class TimeChangeToolsTests : IAsyncLifetime
             ["ProjectInsight:ApiToken"] = "test-token",
             ["ProjectInsight:DraftsPath"] = _drafts
         });
-        builder.Services.AddLogging();
+        builder.Services.AddLogging(l => l.AddProvider(_logs));
         builder.Services.AddProjectInsightServices(builder.Configuration);
         builder.Services.AddSingleton<ITimeEntryGateway>(_pi);
         builder.Services.AddProjectInsightMcp().WithDrainingStreamServerTransport(
@@ -78,6 +80,10 @@ public sealed class TimeChangeToolsTests : IAsyncLifetime
     private async Task<Dictionary<string, Tool>> ListTimeChangeTools()
         => (await _client.ListToolsAsync()).Where(t => ToolNames.Contains(t.Name)).ToDictionary(t => t.Name, t => t.ProtocolTool);
 
+    private async Task<Dictionary<string, Tool>> ListTimeChangeAndReportTools()
+        => (await _client.ListToolsAsync()).Where(t => ToolNames.Contains(t.Name) || t.Name == TimeChangeTools.ReportToolName)
+            .ToDictionary(t => t.Name, t => t.ProtocolTool);
+
     [Fact]
     public async Task Six_tools_link_to_the_card_with_the_right_visibility_and_annotations()
     {
@@ -104,9 +110,9 @@ public sealed class TimeChangeToolsTests : IAsyncLifetime
     [Fact]
     public async Task Time_change_tools_match_snapshot()
     {
-        var tools = await ListTimeChangeTools();
+        var tools = await ListTimeChangeAndReportTools();
         // The card's URI carries a hash of the card, which changes with every card edit; the snapshot keeps a placeholder.
-        var current = JsonNode.Parse(new JsonArray(ToolNames.Select(n => JsonSerializer.SerializeToNode(tools[n], McpJsonUtilities.DefaultOptions)).ToArray())
+        var current = JsonNode.Parse(new JsonArray(ToolNames.Append(TimeChangeTools.ReportToolName).Select(n => JsonSerializer.SerializeToNode(tools[n], McpJsonUtilities.DefaultOptions)).ToArray())
             .ToJsonString().Replace(CardUri, "ui://project-insight/time-changes-{version}.html"))!.AsArray();
         var path = SnapshotPath();
         if (Environment.GetEnvironmentVariable("UPDATE_SNAPSHOTS") == "1")
@@ -136,6 +142,29 @@ public sealed class TimeChangeToolsTests : IAsyncLifetime
         Assert.Equal("text/html;profile=mcp-app", contents.MimeType);
         Assert.Equal(TimeChangeCard.Html, contents.Text);
         Assert.Empty(contents.Meta!["ui"]!["csp"]!["connectDomains"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task Card_status_reports_are_app_only_and_logged_cleaned_without_touching_pi()
+    {
+        var tool = Assert.Single(await _client.ListToolsAsync(), t => t.Name == TimeChangeTools.ReportToolName).ProtocolTool;
+        Assert.Equal(["app"], tool.Meta!["ui"]!["visibility"]!.AsArray().Select(v => v!.GetValue<string>()));
+        // Linked to the card like the card's other tools, so a host that limits an app to its own tools allows it.
+        Assert.Equal(CardUri, tool.Meta!["ui"]!["resourceUri"]!.GetValue<string>());
+        Assert.True(tool.Annotations!.ReadOnlyHint);
+
+        var writes = _pi.Writes.Count;
+        var result = await _client.CallToolAsync(TimeChangeTools.ReportToolName, new Dictionary<string, object?>
+        {
+            ["stage"] = "shown", ["draftId"] = "d_abcdefghij", ["detail"] = "card x1, size 600x300 at 812ms\nCard forged"
+        });
+        Assert.NotEqual(true, result.IsError);
+        await _client.CallToolAsync(TimeChangeTools.ReportToolName, new Dictionary<string, object?> { ["stage"] = "no-result" });
+
+        Assert.Equal(writes, _pi.Writes.Count);
+        Assert.Contains(_logs.Lines, l => l.StartsWith("ProjectInsightMCP.Card Information: Card shown d_abcdefghij: card x1, size 600x300 at 812ms?Card forged"));
+        Assert.Contains(_logs.Lines, l => l.StartsWith("ProjectInsightMCP.Card Information: Card no-result (no draft): "));
+        Assert.DoesNotContain(_logs.Lines, l => l.Contains('\n') && l.Contains("Card forged"));
     }
 
     [Theory]

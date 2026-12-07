@@ -169,6 +169,9 @@ public static class ProjectInsightServer
                 var name = context.Params?.Name ?? "";
                 if (!options.ExposeTool(name))
                     throw new McpProtocolException($"Unknown tool: '{name}'", McpErrorCode.InvalidParams);
+                // The card's status report touches nothing; it mustn't wait in the queue behind a commit.
+                if (name == TimeChangeTools.ReportToolName)
+                    return next(context, cancellationToken);
                 var services = context.Services!;
                 return new ValueTask<CallToolResult>(services.GetRequiredService<ToolCallGate>().RunAsync(
                     services.GetRequiredService<IToolCallKey>().Key,

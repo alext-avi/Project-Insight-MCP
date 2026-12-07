@@ -3824,5 +3824,48 @@
         ]
       }
     }
+  },
+  {
+    "name": "report_card_status",
+    "description": "Used by the review card to log how it loaded. Changes nothing.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "stage": {
+          "description": "How the card settled: shown, no-result, not-sized, late-shown or error.",
+          "type": "string"
+        },
+        "draftId": {
+          "description": "The draft or receipt id, once the card knows it.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "detail": {
+          "description": "What the card went through: host, timings and sizes.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "stage"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "_meta": {
+      "ui": {
+        "resourceUri": "ui://project-insight/time-changes-{version}.html",
+        "visibility": [
+          "app"
+        ]
+      }
+    }
   }
 ]

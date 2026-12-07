@@ -74,7 +74,7 @@ public sealed class SdkServerTests : IAsyncLifetime
     public async Task Tools_list_over_the_wire_matches_snapshot()
     {
         var all = await _client.ListToolsAsync();
-        var tools = all.Where(t => !TimeChangeToolsTests.ToolNames.Contains(t.Name)).ToList();
+        var tools = all.Where(t => !TimeChangeToolsTests.ToolNames.Contains(t.Name) && t.Name != TimeChangeTools.ReportToolName).ToList();
         var snapshot = ToolListSnapshotTests.LoadSnapshot();
 
         Assert.Equal(snapshot.Count, tools.Count);
