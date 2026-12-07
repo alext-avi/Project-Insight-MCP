@@ -222,4 +222,21 @@ public class TimeChangeCardTests
         Assert.Contains("!sameId(r.before.timeCodeId, r.after.timeCodeId)", Html);
         Assert.DoesNotContain("r.before.timeCodeId !== r.after.timeCodeId", Html);
     }
+
+    [Fact]
+    public void Card_reports_each_stage_of_loading_to_the_server_once()
+    {
+        // Nothing of how a host draws the card reaches the server, so the card says it: whether it started and in
+        // which host, whether its tool input and result came, the size it sent, or that no result came at all.
+        Assert.Contains("name: \"report_card_status\"", Html);
+        foreach (var stage in new[] { "\"started\"", "\"tool-input\"", "\"tool-result\"", "\"sized\"", "\"sized-estimate\"", "\"no-result\"", "\"error\"" })
+            Assert.Contains("report(" + stage, Html);
+        Assert.Contains("if (reported.has(stage)) return;", Html);
+        // Fire and forget: a host that refuses the call changes nothing on the card.
+        Assert.Contains("15000).catch(() => {});", Html);
+        // The result's draft is known before the result is reported, so the report names it.
+        Assert.True(Html.IndexOf("draftSeen = (view", StringComparison.Ordinal) < Html.IndexOf("report(\"tool-result\"", StringComparison.Ordinal));
+        // Reported only after initialized: a host may refuse an app's requests before then.
+        Assert.True(Html.IndexOf("notify(\"ui/notifications/initialized\"", StringComparison.Ordinal) < Html.IndexOf("report(\"started\"", StringComparison.Ordinal));
+    }
 }

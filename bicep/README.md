@@ -140,11 +140,17 @@ ended (status, `(tool error)` for a tool's error result, `(rpc error <code>)`, `
 hung up before its answer was sent), why authentication refused it (`missing`, `malformed`, `rejected`,
 `unavailable`, `limited`; `remembered` means no new call to PI), the first 8 hex digits of the token's SHA-256 (only
 for a header shaped like a token), and the User-Agent. Never arguments, results or the token. A request not signed in
-is logged by its HTTP method only: its body is never read. In the workspace:
+is logged by its HTTP method only: its body is never read.
+
+The time-change card adds its own lines, starting `Card`, through a hidden tool: `started` (which host, its display
+mode and the frame's size), `tool-input`, `tool-result` (with the draft id, and whether the result was structured),
+`sized` or `sized-estimate`, `no-result` (20 seconds with no tool result) and `error`. A draft whose
+`plan_time_changes` has no `Card` lines after it was never drawn by the host; one with `started` but `no-result` was
+drawn but never given its result. In the workspace:
 
 ```kusto
 AppTraces
-| where Message startswith "MCP "
+| where Message startswith "MCP " or Message startswith "Card "
 | project TimeGenerated, Message
 | order by TimeGenerated desc
 ```

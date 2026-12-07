@@ -21,7 +21,7 @@ public class McpEndpointTests
         await using var mcp = await factory.ConnectAsync(PiStub.TokenA);
 
         var expected = ToolListSnapshotTests.LoadSnapshot().Select(t => t!["name"]!.GetValue<string>())
-            .Concat(TimeChangeToolsTests.ToolNames)
+            .Concat(TimeChangeToolsTests.ToolNames).Append(TimeChangeTools.ReportToolName)
             .Except(SignInTools)
             .Order();
         Assert.Equal(expected, (await mcp.ListToolsAsync()).Select(t => t.Name).Order());

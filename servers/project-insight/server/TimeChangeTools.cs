@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Extensions.Apps;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -64,8 +65,47 @@ internal static class TimeChangeTools
         Tool("cancel_time_changes", "Cancel a time-change draft so it can't be committed. Nothing in Project Insight changes.",
             Cancel, ModelAndApp, readOnly: true),
         Tool("undo_time_changes", UndoDescription, Undo, ModelAndApp, readOnly: true),
-        Tool("get_time_changes", "Show a time-change draft or receipt by id, with its current status.", Get, ModelAndApp, readOnly: true)
+        Tool("get_time_changes", "Show a time-change draft or receipt by id, with its current status.", Get, ModelAndApp, readOnly: true),
+        ReportTool()
     ];
+
+    public const string ReportToolName = "report_card_status";
+
+    // The card's own account of how it loaded, logged so a card that never shows can be told apart from one that
+    // never got its draft: hosts draw the card and hand it the tool result, and nothing of that reaches the server
+    // otherwise. App-only, so the model never sees it; it touches nothing in Project Insight.
+    private static McpServerTool ReportTool()
+    {
+        var tool = McpServerTool.Create(Report, new McpServerToolCreateOptions
+        {
+            Name = ReportToolName,
+            Description = "Used by the review card to log how it loaded. Changes nothing.",
+            ReadOnly = true,
+            SerializerOptions = Json
+        });
+        McpApps.SetAppUi(tool, new McpUiToolMeta { ResourceUri = CardUri, Visibility = [.. App] });
+        return tool;
+    }
+
+    private static CallToolResult Report(
+        [Description("What the card reached: started, tool-input, tool-result, sized, no-result or error.")] string stage,
+        RequestContext<CallToolRequestParams> context,
+        [Description("The draft or receipt id, once the card knows it.")] string? draftId = null,
+        [Description("Host, timings and sizes.")] string? detail = null)
+    {
+        context.Services!.GetRequiredService<ILoggerFactory>().CreateLogger("ProjectInsightMCP.Card").LogInformation(
+            "Card {Stage} {Draft}: {Detail}", Clean(stage, 40) ?? "?", Clean(draftId, 40) ?? "(no draft)", Clean(detail, 300) ?? "");
+        return new CallToolResult { Content = [new TextContentBlock { Text = "Noted." }] };
+    }
+
+    // The card's text arrives through the host: short, and plain characters only, so it can't forge a log line.
+    private static string? Clean(string? text, int max)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return null;
+        var chars = text.Take(max).Select(c => char.IsAsciiLetterOrDigit(c) || " ./:-_()@+,=#~%".Contains(c) ? c : '?');
+        return new string([.. chars]) + (text.Length > max ? "…" : "");
+    }
 
     // A chat from before a deploy still holds the URI it was given then. The template serves those URIs (the bare
     // pre-hash one and any earlier hash) the current card rather than an unknown-resource error. It isn't listed,
