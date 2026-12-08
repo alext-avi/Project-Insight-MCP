@@ -110,7 +110,7 @@
   "use strict";
 
   const app = document.getElementById("app");
-  const state = { view: null, token: null, busy: false, error: null, toggled: new Set(), refreshed: false, reloading: false };
+  const state = { view: null, token: null, busy: false, error: null, untold: false, toggled: new Set(), refreshed: false, reloading: false };
   const pending = new Map();
   let nextId = 1;
 
@@ -229,7 +229,8 @@
     return (text.match(/\bd_[a-z0-9]{10}\b/g) || []).find((id) => !reverses || id !== reverses[1]) || null;
   }
 
-  // Re-reads the draft. Only a card re-shown from text drops its message; after a failed action the error stays.
+  // Re-reads the draft, and answers the result it showed (null if none). Only a card re-shown from text drops its
+  // message; after a failed action the error stays.
   async function refresh(id, reshown) {
     try {
       const result = await request("tools/call", { name: "get_time_changes", arguments: { id } });
@@ -238,14 +239,17 @@
         state.view = view;
         if (reshown) state.error = null;
         render();
+        return result;
       }
     } catch (_) { /* keep showing what we have */ }
+    return null;
   }
 
   async function act(name, args) {
     if (state.busy) return;
     let failed = false;
     const id = args.draftId || args.receiptId;
+    const before = state.view && state.view.draft && state.view.draft.status;
     state.busy = true;
     state.error = null;
     render();
@@ -265,18 +269,30 @@
     }
     state.busy = false;
     render();
-    // The server may have acted despite the error (e.g. a timeout): re-read the real status.
-    if (failed && id) refresh(id);
+    // The server may have acted despite the error (e.g. a timeout): re-read the real status, and if it moved on
+    // (a Confirm that timed out but committed), tell the model too.
+    if (failed && id) refresh(id).then((result) => {
+      const view = result && readView(result);
+      if (view && view.draft && view.draft.status !== before) tellModel(textOf(result));
+    });
   }
 
   // The model doesn't see what the card's buttons do, so tell it, for its next turn. The card never posts a chat
   // message in the user's name: a receipt appearing as something the user said was unexpected. If the
-  // model commits again before it hears, that's harmless: the server hands back the committed draft. The 2026-01-26
-  // spec has no capability flag for this, so it is always tried; a host that doesn't take it answers with an error,
-  // which is ignored.
+  // model commits again before it hears, that's harmless: the server hands back the committed draft.
+  // Each update replaces the last, and the model sees only the latest, so every update carries the card's recent
+  // results: Confirm, Undo, then Cancel must not leave the model knowing only that the undo was cancelled.
+  // The 2026-01-26 spec has no capability flag for this, so it is always tried. If the host refuses it, the card
+  // says so, and the user can tell the model themselves.
+  const told = [];
   function tellModel(text) {
     if (!text) return;
-    request("ui/update-model-context", { content: [{ type: "text", text: "Project Insight card: " + text }] }).catch(() => {});
+    told.push(text);
+    if (told.length > 5) told.shift();
+    const said = "Project Insight card. What the user did on the card, oldest first:\n" + told.map((t) => "- " + t).join("\n");
+    request("ui/update-model-context", { content: [{ type: "text", text: said }] })
+      .then(() => { if (state.untold) { state.untold = false; render(); } })
+      .catch(() => { state.untold = true; render(); });
   }
 
   // Only https links leave the card, so a stored URL can never run script or go out unencrypted.
@@ -381,6 +397,8 @@
       for (const w of d.weeks || []) body.append(week(d, w));
       body.append(actions(d));
       if (state.error) body.append(el("div", "note n-fail", state.error));
+      if (state.untold) body.append(el("div", "note n-mute",
+        "The agent hasn't been told what this card did. Mention it in chat if you want it to follow up."));
     }
     reportSize();
   }
@@ -396,7 +414,7 @@
     if (d.status === "committed") {
       label = d.revertedBy && d.redoneBy ? "Redone · changes put back"
         : d.revertedBy ? "Undone · back to how it was"
-        : d.channel === "agent" ? "Committed by the agent" : "Committed · confirmed in chat";
+        : d.channel === "agent" ? "Committed by the agent" : "Committed · confirmed on the card";
       cls = d.revertedBy && !d.redoneBy ? "p-mute" : "p-ok";
     } else if (d.status === "draft" && d.undoOf) {
       // Undoing an undo puts the original changes back; the planner names that draft "Redo: …".

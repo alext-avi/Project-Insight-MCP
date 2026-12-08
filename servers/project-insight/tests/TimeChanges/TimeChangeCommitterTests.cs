@@ -48,6 +48,7 @@ public sealed class TimeChangeCommitterTests : IDisposable
         Assert.Equal((CommitChannel.Agent, Drafts.T0), (receipt.Channel, receipt.CommittedAt));
         Assert.Equal(["create:te-100", "update:te-1", "delete:te-4"], _pi.Writes);
         Assert.All(receipt.Rows, r => Assert.Equal(RowOutcome.Applied, r.Outcome));
+        Assert.Contains("(committed by the agent)", Text(receipt));
         Assert.Equal("te-100", receipt.Rows[0].SavedId);
         Assert.Equal(1.5m, Entry("te-1")!.Hours);
         Assert.Null(Entry("te-4"));
