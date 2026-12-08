@@ -256,7 +256,7 @@
       const view = readView(result);
       if (view && view.kind === "draft") {
         state.view = view;
-        tellModel(name, textOf(result));
+        tellModel(textOf(result));
       }
       else { state.error = (view && view.message) || textOf(result) || "Something went wrong."; failed = true; }
     } catch (e) {
@@ -269,16 +269,14 @@
     if (failed && id) refresh(id);
   }
 
-  // The model doesn't see what the card's buttons do, so tell it. The context update is for its next turn. After
-  // Confirm it also gets a chat message, so it hears straight away that the changes were written (or why not) and
-  // doesn't commit or report "nothing changed" itself. Committing again would be harmless: the server hands back the
-  // committed draft. The 2026-01-26 spec has no capability flag for either, so both are tried; a host that doesn't
-  // take them answers with an error, which is ignored.
-  function tellModel(tool, text) {
+  // The model doesn't see what the card's buttons do, so tell it, for its next turn. The card never posts a chat
+  // message in the user's name: a receipt appearing as something the user said was unexpected. If the
+  // model commits again before it hears, that's harmless: the server hands back the committed draft. The 2026-01-26
+  // spec has no capability flag for this, so it is always tried; a host that doesn't take it answers with an error,
+  // which is ignored.
+  function tellModel(text) {
     if (!text) return;
     request("ui/update-model-context", { content: [{ type: "text", text: "Project Insight card: " + text }] }).catch(() => {});
-    if (tool === "confirm_time_changes")
-      request("ui/message", { role: "user", content: [{ type: "text", text: "I pressed Confirm on the card. " + text }] }).catch(() => {});
   }
 
   // Only https links leave the card, so a stored URL can never run script or go out unencrypted.

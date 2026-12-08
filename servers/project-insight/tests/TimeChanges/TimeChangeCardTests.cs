@@ -68,11 +68,11 @@ public class TimeChangeCardTests
     public void Card_tells_the_model_what_its_buttons_did()
     {
         // #53: after Confirm on the card the model didn't know the changes were written.
-        Assert.Contains("tellModel(name, textOf(result));", Html);
+        Assert.Contains("tellModel(textOf(result));", Html);
         Assert.Contains("request(\"ui/update-model-context\", { content: [{ type: \"text\", text: \"Project Insight card: \" + text }] })", Html);
-        Assert.Contains("if (tool === \"confirm_time_changes\")", Html);
-        Assert.Contains("request(\"ui/message\", { role: \"user\", content: [{ type: \"text\", text: \"I pressed Confirm on the card. \" + text }] })", Html);
-        // The 2026-01-26 spec defines no capability flag for either, so a host that takes them may not advertise it.
+        // ...but never by speaking in the user's name: a receipt posted as the user's chat message was unexpected.
+        Assert.DoesNotContain("ui/message", Html);
+        // The 2026-01-26 spec defines no capability flag for it, so a host that takes it may not advertise it.
         Assert.DoesNotContain("hostCapabilities", Html);
     }
 

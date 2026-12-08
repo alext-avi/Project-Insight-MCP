@@ -157,6 +157,8 @@ public sealed class TimeChangeCommitterTests : IDisposable
 
         Assert.Equal(("bad_confirm_token", "bad_confirm_token"), (bad.Code, none.Code));
         Assert.Equal((DraftStatus.Committed, CommitChannel.ConfirmedInChat, true), (receipt.Status, receipt.Channel, receipt.ConfirmTokenUsed));
+        // Only the card's Confirm sends the token, so the receipt says where the user confirmed.
+        Assert.Contains("(confirmed by the user on the card)", Text(receipt));
     }
 
     [Fact]
