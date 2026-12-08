@@ -77,7 +77,9 @@ public class TimeChangeCardTests
         // A Confirm that timed out but committed is told too, once the card re-reads the draft.
         Assert.Contains("if (view && view.draft && view.draft.status !== before) tellModel(textOf(result));", Html);
         // If the host refuses the update, the card says so rather than leaving the model silently uninformed.
-        Assert.Contains(".catch(() => { state.untold = true; render(); });", Html);
+        Assert.Contains(".then(() => settle(false), () => settle(true));", Html);
+        // ...and only the newest update's answer counts, so an older one accepted late can't hide a newer refusal.
+        Assert.Contains("if (n === tellCount && state.untold !== untold)", Html);
         Assert.Contains("The agent hasn't been told what this card did.", Html);
         // ...but never by speaking in the user's name: a receipt posted as the user's chat message was unexpected.
         Assert.DoesNotContain("ui/message", Html);

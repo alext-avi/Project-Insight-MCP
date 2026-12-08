@@ -284,15 +284,18 @@
   // results: Confirm, Undo, then Cancel must not leave the model knowing only that the undo was cancelled.
   // The 2026-01-26 spec has no capability flag for this, so it is always tried. If the host refuses it, the card
   // says so, and the user can tell the model themselves.
+  // Only the newest update's answer counts: an older update accepted late doesn't clear a newer one's refusal.
   const told = [];
+  let tellCount = 0;
   function tellModel(text) {
     if (!text) return;
     told.push(text);
     if (told.length > 5) told.shift();
     const said = "Project Insight card. What the user did on the card, oldest first:\n" + told.map((t) => "- " + t).join("\n");
+    const n = ++tellCount;
+    const settle = (untold) => { if (n === tellCount && state.untold !== untold) { state.untold = untold; render(); } };
     request("ui/update-model-context", { content: [{ type: "text", text: said }] })
-      .then(() => { if (state.untold) { state.untold = false; render(); } })
-      .catch(() => { state.untold = true; render(); });
+      .then(() => settle(false), () => settle(true));
   }
 
   // Only https links leave the card, so a stored URL can never run script or go out unencrypted.
