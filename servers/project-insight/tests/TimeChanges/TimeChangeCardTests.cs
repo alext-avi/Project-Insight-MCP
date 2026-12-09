@@ -68,11 +68,22 @@ public class TimeChangeCardTests
     public void Card_tells_the_model_what_its_buttons_did()
     {
         // #53: after Confirm on the card the model didn't know the changes were written.
-        Assert.Contains("tellModel(name, textOf(result));", Html);
-        Assert.Contains("request(\"ui/update-model-context\", { content: [{ type: \"text\", text: \"Project Insight card: \" + text }] })", Html);
-        Assert.Contains("if (tool === \"confirm_time_changes\")", Html);
-        Assert.Contains("request(\"ui/message\", { role: \"user\", content: [{ type: \"text\", text: \"I pressed Confirm on the card. \" + text }] })", Html);
-        // The 2026-01-26 spec defines no capability flag for either, so a host that takes them may not advertise it.
+        Assert.Contains("tellModel(textOf(result));", Html);
+        Assert.Contains("request(\"ui/update-model-context\", { content: [{ type: \"text\", text: said }] })", Html);
+        // Each update replaces the last, so each one carries the card's recent results, not just the latest: after
+        // Confirm, Undo, Cancel the model must still know the Confirm committed.
+        Assert.Contains("told.push(text);", Html);
+        Assert.Contains("told.map((t) => \"- \" + t)", Html);
+        // A Confirm that timed out but committed is told too, once the card re-reads the draft.
+        Assert.Contains("if (view && view.draft && view.draft.status !== before) tellModel(textOf(result));", Html);
+        // If the host refuses the update, the card says so rather than leaving the model silently uninformed.
+        Assert.Contains(".then(() => settle(false), () => settle(true));", Html);
+        // ...and only the newest update's answer counts, so an older one accepted late can't hide a newer refusal.
+        Assert.Contains("if (n === tellCount && state.untold !== untold)", Html);
+        Assert.Contains("The agent hasn't been told what this card did.", Html);
+        // ...but never by speaking in the user's name: a receipt posted as the user's chat message was unexpected.
+        Assert.DoesNotContain("ui/message", Html);
+        // The 2026-01-26 spec defines no capability flag for it, so a host that takes it may not advertise it.
         Assert.DoesNotContain("hostCapabilities", Html);
     }
 
@@ -89,7 +100,7 @@ public class TimeChangeCardTests
         Assert.True(reloading < Html.IndexOf("render();", Html.IndexOf("state.error = textOf(result) || null;", StringComparison.Ordinal), StringComparison.Ordinal));
         // Only that re-read drops the message: after a failed button the error stays on the card.
         Assert.Contains("if (reshown) state.error = null;", Html);
-        Assert.Contains("if (failed && id) refresh(id);", Html);
+        Assert.Contains("if (failed && id) refresh(id).then(", Html);
         // An undo draft's text names the receipt it reverses first; that is not the card's draft.
         Assert.Contains("const reverses = /reverses (d_[a-z0-9]{10})\\b/.exec(text);", Html);
     }
@@ -109,6 +120,9 @@ public class TimeChangeCardTests
         Assert.Contains("undoOfCommittedAt", Html);
         Assert.Contains("confirmed by you", Html);
         Assert.Contains("committed by the agent", Html);
+        // Confirm only ever happens on the card, so its status pill says so.
+        Assert.Contains("Committed · confirmed on the card", Html);
+        Assert.DoesNotContain("confirmed in chat", Html);
     }
 
     [Fact]
@@ -119,7 +133,7 @@ public class TimeChangeCardTests
         Assert.Contains("r.outcome === \"reverse_failed\"", Html);
         Assert.Contains("failedEntry(r, w)", Html);
         Assert.Contains("r.savedId || r.timeEntryId", Html);
-        Assert.Contains("if (failed && id) refresh(id);", Html);
+        Assert.Contains("if (failed && id) refresh(id).then(", Html);
         Assert.Contains("failed = true;", Html);
         Assert.Contains("300000", Html);
         Assert.Contains("commit_time_changes", Html);

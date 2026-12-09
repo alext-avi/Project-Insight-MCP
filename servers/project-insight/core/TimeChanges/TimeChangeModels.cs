@@ -48,6 +48,7 @@ public static class RowOutcome
 public static class CommitChannel
 {
     public const string Agent = "agent";
+    // The user pressed Confirm on the card. The stored value keeps its original name.
     public const string ConfirmedInChat = "confirmed_in_chat";
 }
 

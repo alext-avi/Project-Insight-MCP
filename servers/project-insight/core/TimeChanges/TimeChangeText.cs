@@ -49,7 +49,7 @@ public static class TimeChangeText
             DraftStatus.Committing => $"Draft {d.Id} is being committed right now. Check again with get_time_changes.",
             DraftStatus.Committed =>
                 $"Committed {d.Id}: {Count(t.Changes, "change", "changes")} applied " +
-                $"({(d.Channel == CommitChannel.Agent ? "committed by the agent" : "confirmed by the user in chat")})." +
+                $"({(d.Channel == CommitChannel.Agent ? "committed by the agent" : "confirmed by the user on the card")})." +
                 (d.RevertedBy is not null ? $" It has since been undone by {d.RevertedBy}." +
                                              (d.RedoneBy is not null ? $" Its changes were put back by {d.RedoneBy}." : "")
                  : d.UndoUntil is { } until ? $" Undo is available until {until.UtcDateTime:yyyy-MM-dd HH:mm} UTC with undo_time_changes."
