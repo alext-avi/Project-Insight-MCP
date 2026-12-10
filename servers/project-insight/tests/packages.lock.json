@@ -496,26 +496,26 @@
       },
       "ModelContextProtocol": {
         "type": "Transitive",
-        "resolved": "2.4.0",
-        "contentHash": "3oMhK5W0G3H8+1SbMosV7meE6sKQfmzLKSNtjQ3dGZ+IJU5RomKTs/bKWHFyOJQNMWk//+iClQJfcMpHnwCFsg==",
+        "resolved": "2.4.1",
+        "contentHash": "12asNu6jYqePI7hYq6JaH4NkUhaX4PCYRPEzCTI7wb70NR85wTSlsVqyJVZ1meXgRyrliricRro9p4+QN9srMQ==",
         "dependencies": {
           "Microsoft.Extensions.Caching.Abstractions": "10.0.14",
           "Microsoft.Extensions.Hosting.Abstractions": "10.0.14",
-          "ModelContextProtocol.Core": "[2.4.0]"
+          "ModelContextProtocol.Core": "[2.4.1]"
         }
       },
       "ModelContextProtocol.AspNetCore": {
         "type": "Transitive",
-        "resolved": "2.4.0",
-        "contentHash": "qo04FrgNKc5obyjzqd8CTu1vofrxcbKnOFVzxQ1+b3G9SBluwRMT31NZTztegJ1QDri4Z/3jUe8UqaIc+2xmCw==",
+        "resolved": "2.4.1",
+        "contentHash": "SS20clzKgS4bmKQi7J7dsYdZiVRjTSDafTR1Y8Fdlg4AQjcr5chCC6fNNMVsk/hdvoBsgTfZTvepMB1MjrydTA==",
         "dependencies": {
-          "ModelContextProtocol": "[2.4.0]"
+          "ModelContextProtocol": "[2.4.1]"
         }
       },
       "ModelContextProtocol.Core": {
         "type": "Transitive",
-        "resolved": "2.4.0",
-        "contentHash": "q98pZMlcxhsh0LpGXcT2ow7sGNveCPhDlJT3zJ7Cz5nNyPmPkm8P57dUIUpzv1w6qWbdSZcR/Z+RbZtNYjEmXQ==",
+        "resolved": "2.4.1",
+        "contentHash": "wo7SzY5Ro6+YEPFpONnODZVz5rQQ/mKw0NziJr0iM6fvMpmbUAvlVBdK8DlXDeQS93YS3EmYCt4UueCxPSYzBg==",
         "dependencies": {
           "Microsoft.Extensions.AI.Abstractions": "10.11.0",
           "Microsoft.Extensions.Logging.Abstractions": "10.0.14"
@@ -523,10 +523,10 @@
       },
       "ModelContextProtocol.Extensions.Apps": {
         "type": "Transitive",
-        "resolved": "2.4.0",
-        "contentHash": "xsXYbvdDnW8J5tyL1LR49nMEkgz6EPA/cAMPlkxMZxi+RLUyGxyJwEXi95XUeUOvxu7xLXtYJJGWabZroZnAwQ==",
+        "resolved": "2.4.1",
+        "contentHash": "JbWEn/gOo/cPaNIfJJ5hD6psvVIi2n1PZYFWEvOu/WnBthKVmGa77zs1LWvNpMhcLP3J3JIP0FczbHmDFU4r1A==",
         "dependencies": {
-          "ModelContextProtocol": "2.4.0"
+          "ModelContextProtocol": "2.4.1"
         }
       },
       "OpenTelemetry": {
@@ -689,8 +689,8 @@
       "projectinsightmcp.server": {
         "type": "Project",
         "dependencies": {
-          "ModelContextProtocol": "[2.4.0, )",
-          "ModelContextProtocol.Extensions.Apps": "[2.4.0, )",
+          "ModelContextProtocol": "[2.4.1, )",
+          "ModelContextProtocol.Extensions.Apps": "[2.4.1, )",
           "ProjectInsightMCP.Core": "[1.0.0, )"
         }
       },
@@ -701,7 +701,7 @@
           "Azure.Identity": "[1.21.0, )",
           "Azure.Monitor.OpenTelemetry.AspNetCore": "[1.6.0, )",
           "Azure.Storage.Blobs": "[12.30.2, )",
-          "ModelContextProtocol.AspNetCore": "[2.4.0, )",
+          "ModelContextProtocol.AspNetCore": "[2.4.1, )",
           "ProjectInsightMCP.Server": "[1.0.0, )"
         }
       }
