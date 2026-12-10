@@ -139,8 +139,13 @@ The server writes one line per request to `/mcp`: the JSON-RPC methods (with the
 ended (status, `(tool error)` for a tool's error result, `(rpc error <code>)`, `client went away first` when the client
 hung up before its answer was sent), why authentication refused it (`missing`, `malformed`, `rejected`,
 `unavailable`, `limited`; `remembered` means no new call to PI), the first 8 hex digits of the token's SHA-256 (only
-for a header shaped like a token), and the User-Agent. Never arguments, results or the token. A request not signed in
-is logged by its HTTP method only: its body is never read.
+for a header shaped like a token), whether the client says it can show MCP Apps, and the User-Agent. Never arguments,
+results or the token. A request not signed in is logged by its HTTP method only: its body is never read.
+
+The `apps` field reads the capabilities the client sends: with every request in the 2026-07-28 revision, or once in
+`initialize` before it. `yes` means they list the `io.modelcontextprotocol/ui` extension with the
+`text/html;profile=mcp-app` type; `no` means they don't. `not sent` means the request carried no capabilities, and
+`not read` means its body wasn't read. A host that won't show the card (a scheduled task, for one) may say `no` here.
 
 The time-change card adds its own line, starting `Card`, through a hidden tool: one per card, when it settles, with
 the whole trail (a random card id, the host and how fast it answered `ui/initialize`, when the tool input and result

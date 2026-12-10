@@ -13,8 +13,8 @@ namespace ProjectInsightMCP.Web.Hosting;
 /// One log line per request to /mcp, so a client's behaviour can be read back from the logs: what it asked for (the
 /// JSON-RPC methods, with the tool name or resource URI), how the request ended (status, a tool's error result, a
 /// JSON-RPC error, a client that hung up before its answer was sent), why authentication refused it, which token it
-/// carried (a short fingerprint) and which client sent it (User-Agent, and the client name an initialize gives).
-/// Never arguments, results or the token itself.
+/// carried (a short fingerprint), whether the client says it can show MCP Apps, and which client sent it (User-Agent,
+/// and the client name an initialize gives). Never arguments, results or the token itself.
 /// <para>It runs ahead of the origin guard, rate limits and authentication so the requests they turn away are logged
 /// too, but it reads no body there: a slow body must not hold a request back from those checks. The body is described
 /// by <see cref="DescribeAdmitted"/>, which runs after them and only for a signed-in caller, so a refused request is
@@ -33,6 +33,8 @@ public sealed class McpRequestLog(RequestDelegate next, ILogger<McpRequestLog> l
         public int Answered;
         public volatile bool ToolError;
         public volatile string? RpcError;
+        /// <summary>Whether the client says it can show MCP Apps (see <see cref="Apps"/>), once the body is read.</summary>
+        public volatile string Apps = "not read";
     }
 
     private const int MaxBody = 64 * 1024;
@@ -80,9 +82,9 @@ public sealed class McpRequestLog(RequestDelegate next, ILogger<McpRequestLog> l
             var auth = outcome ?? "not checked";
             if (context.Items[PiBearerHandler.Remembered] is true)
                 auth += ", remembered";
-            logger.LogInformation("MCP {Call} -> {Ended} in {Ms} ms; auth {Auth}; token {Token}; client {Client}",
+            logger.LogInformation("MCP {Call} -> {Ended} in {Ms} ms; auth {Auth}; token {Token}; apps {Apps}; client {Client}",
                 record.Call, ended, (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds, auth,
-                Fingerprint(context.Request, outcome), Clean(context.Request.Headers.UserAgent.ToString()) ?? "none");
+                Fingerprint(context.Request, outcome), record.Apps, Clean(context.Request.Headers.UserAgent.ToString()) ?? "none");
         }
     }
 
@@ -94,7 +96,7 @@ public sealed class McpRequestLog(RequestDelegate next, ILogger<McpRequestLog> l
     {
         // Paths under /mcp with no endpoint aren't authorized or rate limited, so the sign-in itself is the check.
         if (context.Items[typeof(Record)] is Record record && context.Items[PiBearerHandler.Outcome] is "ok")
-            (record.Call, record.Requests) = await DescribeAsync(context.Request);
+            (record.Call, record.Requests, record.Apps) = await DescribeAsync(context.Request);
         await next(context);
     };
 
@@ -134,12 +136,12 @@ public sealed class McpRequestLog(RequestDelegate next, ILogger<McpRequestLog> l
         return header.Length > 7 && header[7..].Trim() is { Length: > 0 } token ? TokenHash.Of(token)[..8] : "none";
     }
 
-    private static async Task<(string Call, int Requests)> DescribeAsync(HttpRequest request)
+    private static async Task<(string Call, int Requests, string Apps)> DescribeAsync(HttpRequest request)
     {
         if (!HttpMethods.IsPost(request.Method))
-            return (request.Method, 0);
+            return (request.Method, 0, "not read");
         if (request.ContentLength > MaxBody)
-            return ("(body over 64 KB)", 0);
+            return ("(body over 64 KB)", 0, "not read");
 
         // Buffered so the MCP endpoint reads the same body afterwards. No buffer limit: a body without a length that
         // runs past 64 KB is only described as such here, and the endpoint still reads all of it.
@@ -152,23 +154,50 @@ public sealed class McpRequestLog(RequestDelegate next, ILogger<McpRequestLog> l
             while (read <= MaxBody && (n = await request.Body.ReadAsync(buffer.AsMemory(read, MaxBody + 1 - read), request.HttpContext.RequestAborted)) > 0)
                 read += n;
             if (read > MaxBody)
-                return ("(body over 64 KB)", 0);
+                return ("(body over 64 KB)", 0, "not read");
             using var doc = JsonDocument.Parse(buffer.AsMemory(0, read));
             if (doc.RootElement.ValueKind != JsonValueKind.Array)
-                return (Describe(doc.RootElement), IsRequest(doc.RootElement) ? 1 : 0);
+                return (Describe(doc.RootElement), IsRequest(doc.RootElement) ? 1 : 0, Apps(doc.RootElement) ?? "not sent");
             var messages = doc.RootElement.EnumerateArray().ToList();
             return ("batch [" + string.Join(", ", messages.Take(10).Select(Describe)) + (messages.Count > 10 ? ", …" : "") + "]",
-                messages.Count(IsRequest));
+                messages.Count(IsRequest), messages.Select(Apps).FirstOrDefault(a => a is not null) ?? "not sent");
         }
         catch (Exception ex) when (ex is JsonException or IOException or OperationCanceledException or BadHttpRequestException)
         {
-            return ("(unreadable body)", 0);
+            return ("(unreadable body)", 0, "not read");
         }
         finally
         {
             ArrayPool<byte>.Shared.Return(buffer);
             request.Body.Position = 0;
         }
+    }
+
+    /// <summary>
+    /// Whether a message says its client can show MCP Apps: <c>yes</c> when its capabilities list the
+    /// <c>io.modelcontextprotocol/ui</c> extension with the <c>text/html;profile=mcp-app</c> type, <c>no</c> when they
+    /// don't, null when it sent no capabilities. The 2026-07-28 revision sends them with every request, in
+    /// <c>_meta</c>; earlier ones send them once, in <c>initialize</c>. A host that won't show apps (a scheduled task,
+    /// say) may say so here.
+    /// </summary>
+    private static string? Apps(JsonElement message)
+    {
+        if (message.ValueKind != JsonValueKind.Object || !message.TryGetProperty("params", out var p) || p.ValueKind != JsonValueKind.Object)
+            return null;
+        JsonElement caps = default;
+        var sent = (p.TryGetProperty("_meta", out var meta) && meta.ValueKind == JsonValueKind.Object
+                    && meta.TryGetProperty("io.modelcontextprotocol/clientCapabilities", out caps))
+                   || (Text(message, "method") == "initialize" && p.TryGetProperty("capabilities", out caps));
+        if (!sent || caps.ValueKind != JsonValueKind.Object)
+            return null;
+        if (!caps.TryGetProperty("extensions", out var extensions) || extensions.ValueKind != JsonValueKind.Object
+            || !extensions.TryGetProperty("io.modelcontextprotocol/ui", out var ui))
+            return "no";
+        return ui.ValueKind == JsonValueKind.Object && ui.TryGetProperty("mimeTypes", out var types) && types.ValueKind == JsonValueKind.Array
+               && types.EnumerateArray().Any(t => t.ValueKind == JsonValueKind.String
+                   && t.GetString()!.Replace(" ", "", StringComparison.Ordinal).Equals("text/html;profile=mcp-app", StringComparison.OrdinalIgnoreCase))
+            ? "yes"
+            : "ui extension without mcp-app html";
     }
 
     private static bool IsRequest(JsonElement message)

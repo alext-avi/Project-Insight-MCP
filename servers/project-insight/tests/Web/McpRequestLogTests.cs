@@ -60,10 +60,12 @@ public class McpRequestLogTests
 
         var lines = await LinesAsync(logs, 2, "tools/call", "resources/read");
         var fingerprint = TokenHash.Of(PiStub.TokenA)[..8];
-        Assert.True(lines.Any(l => l.Contains("MCP tools/call get_project -> 200 in ") && l.Contains($"; auth ok") && l.Contains($"; token {fingerprint}; client ")),
+        Assert.True(lines.Any(l => l.Contains("MCP tools/call get_project -> 200 in ") && l.Contains($"; auth ok") && l.Contains($"; token {fingerprint}; apps ")),
             string.Join("\n", lines));
         Assert.Contains(lines, l => l.Contains("MCP resources/read " + TimeChangeTools.CardUri + " -> 200"));
         Assert.DoesNotContain(logs.Lines, l => l.Contains("proj-arg-5521") || l.Contains(PiStub.TokenA));
+        // The SDK's client sends its capabilities, without the MCP Apps extension, with every request.
+        Assert.All(lines, l => Assert.Contains("; apps no; client ", l));
     }
 
     [Fact]
@@ -245,6 +247,33 @@ public class McpRequestLogTests
             await release.WaitAsync(ct);
             return 0;
         }
+    }
+
+    [Fact]
+    public async Task Each_line_says_whether_the_client_can_show_mcp_apps()
+    {
+        var (factory, logs) = Host();
+        using var _ = factory;
+        var client = factory.Client();
+        const string ui = "\"extensions\":{\"io.modelcontextprotocol/ui\":{\"mimeTypes\":[\"text/html;profile=mcp-app\"]}}";
+
+        // 2026-07-28 sends the client's capabilities with each request, in _meta.
+        await client.SendAsync(Post("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/clientCapabilities\":{" + ui + "}}}}", PiStub.TokenA));
+        await client.SendAsync(Post("""{"jsonrpc":"2.0","id":2,"method":"ping","params":{"_meta":{"io.modelcontextprotocol/clientCapabilities":{"extensions":{}}}}}""", PiStub.TokenA));
+        await client.SendAsync(Post("""{"jsonrpc":"2.0","id":3,"method":"ping","params":{"_meta":{"io.modelcontextprotocol/clientCapabilities":{"extensions":{"io.modelcontextprotocol/ui":{"mimeTypes":["text/plain"]}}}}}}""", PiStub.TokenA));
+        await client.SendAsync(Post("""{"jsonrpc":"2.0","id":4,"method":"ping"}""", PiStub.TokenA));
+        // Earlier revisions send them once, in initialize.
+        await client.SendAsync(Post("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{" + ui + "},\"clientInfo\":{\"name\":\"claude-ai\",\"version\":\"0.1.0\"}}}", PiStub.TokenA));
+        // A request not signed in isn't read.
+        await client.SendAsync(Post("""{"jsonrpc":"2.0","id":6,"method":"ping"}""", token: null));
+
+        var lines = await LinesAsync(logs, 6, "ping", "initialize", "POST");
+        Assert.True(lines.Count(l => l.Contains("MCP ping -> ") && l.Contains("; apps yes; client ")) == 1, string.Join("\n", lines));
+        Assert.Single(lines, l => l.Contains("MCP ping -> ") && l.Contains("; apps no; client "));
+        Assert.Single(lines, l => l.Contains("MCP ping -> ") && l.Contains("; apps ui extension without mcp-app html; client "));
+        Assert.Single(lines, l => l.Contains("MCP ping -> ") && l.Contains("; apps not sent; client "));
+        Assert.Single(lines, l => l.Contains("MCP initialize (claude-ai 0.1.0") && l.Contains("; apps yes; client "));
+        Assert.Single(lines, l => l.Contains("MCP POST -> 401") && l.Contains("; apps not read; client "));
     }
 
     [Fact]
