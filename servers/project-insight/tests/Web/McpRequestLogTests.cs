@@ -266,14 +266,19 @@ public class McpRequestLogTests
         await client.SendAsync(Post("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{" + ui + "},\"clientInfo\":{\"name\":\"claude-ai\",\"version\":\"0.1.0\"}}}", PiStub.TokenA));
         // A request not signed in isn't read.
         await client.SendAsync(Post("""{"jsonrpc":"2.0","id":6,"method":"ping"}""", token: null));
+        // An escape that isn't valid UTF-16 doesn't cost the request its description.
+        await client.SendAsync(Post("""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_project","_meta":{"io.modelcontextprotocol/clientCapabilities":{"extensions":{"io.modelcontextprotocol/ui":{"mimeTypes":["\uD800"]}}}}}}""", PiStub.TokenA));
+        await client.SendAsync(Post("""{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"\uD800"}}""", PiStub.TokenA));
 
-        var lines = await LinesAsync(logs, 6, "ping", "initialize", "POST");
+        var lines = await LinesAsync(logs, 8, "ping", "initialize", "POST", "tools/call");
         Assert.True(lines.Count(l => l.Contains("MCP ping -> ") && l.Contains("; apps yes; client ")) == 1, string.Join("\n", lines));
         Assert.Single(lines, l => l.Contains("MCP ping -> ") && l.Contains("; apps no; client "));
         Assert.Single(lines, l => l.Contains("MCP ping -> ") && l.Contains("; apps ui extension without mcp-app html; client "));
         Assert.Single(lines, l => l.Contains("MCP ping -> ") && l.Contains("; apps not sent; client "));
         Assert.Single(lines, l => l.Contains("MCP initialize (claude-ai 0.1.0") && l.Contains("; apps yes; client "));
         Assert.Single(lines, l => l.Contains("MCP POST -> 401") && l.Contains("; apps not read; client "));
+        Assert.Single(lines, l => l.Contains("MCP tools/call get_project -> ") && l.Contains("; apps ui extension without mcp-app html; client "));
+        Assert.Single(lines, l => l.Contains("MCP tools/call ? -> ") && l.Contains("; apps not sent; client "));
     }
 
     [Fact]

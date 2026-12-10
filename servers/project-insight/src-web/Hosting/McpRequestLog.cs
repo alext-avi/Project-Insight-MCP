@@ -194,8 +194,8 @@ public sealed class McpRequestLog(RequestDelegate next, ILogger<McpRequestLog> l
             || !extensions.TryGetProperty("io.modelcontextprotocol/ui", out var ui))
             return "no";
         return ui.ValueKind == JsonValueKind.Object && ui.TryGetProperty("mimeTypes", out var types) && types.ValueKind == JsonValueKind.Array
-               && types.EnumerateArray().Any(t => t.ValueKind == JsonValueKind.String
-                   && t.GetString()!.Replace(" ", "", StringComparison.Ordinal).Equals("text/html;profile=mcp-app", StringComparison.OrdinalIgnoreCase))
+               && types.EnumerateArray().Any(t => Str(t)?.Replace(" ", "", StringComparison.Ordinal)
+                   .Equals("text/html;profile=mcp-app", StringComparison.OrdinalIgnoreCase) == true)
             ? "yes"
             : "ui extension without mcp-app html";
     }
@@ -210,7 +210,7 @@ public sealed class McpRequestLog(RequestDelegate next, ILogger<McpRequestLog> l
         if (!message.TryGetProperty("method", out var method) || method.ValueKind != JsonValueKind.String)
             return message.TryGetProperty("error", out _) ? "error response" : "response";
 
-        var name = Clean(method.GetString()) ?? "?";
+        var name = Clean(Str(method)) ?? "?";
         message.TryGetProperty("params", out var p);
         return name switch
         {
@@ -223,9 +223,25 @@ public sealed class McpRequestLog(RequestDelegate next, ILogger<McpRequestLog> l
     }
 
     private static string? Text(JsonElement parent, string property)
-        => parent.ValueKind == JsonValueKind.Object && parent.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String
-            ? Clean(value.GetString())
-            : null;
+        => parent.ValueKind == JsonValueKind.Object && parent.TryGetProperty(property, out var value) ? Clean(Str(value)) : null;
+
+    /// <summary>
+    /// A JSON string's text, or null for anything else. An escape that isn't valid UTF-16 (a lone <c>\uD800</c>) parses
+    /// but can't be read as a string; it must not cost the request its description.
+    /// </summary>
+    private static string? Str(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.String)
+            return null;
+        try
+        {
+            return value.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     /// Client-supplied text, cut short and limited to plain characters so it can't forge a log line or, with no ';',
